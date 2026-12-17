@@ -69,10 +69,10 @@ internal class X3Axes private constructor(private val right:Axis3,private val up
  * settled tail of each pose is integrated. No per-frame trace is retained. */
 internal class X3Check(val start:Long,private val generation:Int) {
     companion object {
-        val prompts=listOf("正视前方","向右转头","向左转头","回到正前方","轻轻抬头","轻轻低头","回到正前方")
-        val short=listOf("正视","右转","左转","回正","抬头","低头","回正")
+        val prompts get()=words.calibrationPrompts
+        val short get()=words.calibrationSteps
         const val STEP=2200L*MS
-        val total=STEP*prompts.size
+        val total get()=STEP*prompts.size
         const val HOLD=760L*MS
     }
     private class Bin {
@@ -127,35 +127,35 @@ internal class X3Check(val start:Long,private val generation:Int) {
     fun finish(now:Long):Result {
         val time=last-first
         val hz=if(count>1 && time>0) (count-1)*1e9/time else 0.0
-        val data=String.format(Locale.ROOT,"%d 帧  ·  %.1f Hz  ·  最长间隔 %d ms",count,hz,maxGap/MS)
-        fun no(reason:String)=Result("需要重新校准","$reason\n$data")
+        val data=String.format(Locale.ROOT,words.cueStats,count,hz,maxGap/MS)
+        fun no(reason:String)=Result(words.retryCalibration,"$reason\n$data")
         if(interrupted || shown!=prompts.lastIndex || now-start<total || now-start-total>450*MS ||
             start+total-last>HEAD_TTL || count<154 || hz<11.0)
-            return no("读数或提示有中断。请保持播放，留在校准页。")
-        val q=bins.mapIndexed { i,b -> b.pose()?:return no("「${short[i]}」时还在移动。做完动作后停一下。") }
+            return no(words.promptInterrupted)
+        val q=bins.mapIndexed { i,b -> b.pose()?:return no(words.poseUnsteady(short[i])) }
         val error=max(q[0].difference(q[3]),q[0].difference(q[6]))
-        if(error>6.0) return no("正视方向前后相差较大，回正时请始终看同一点。")
+        if(error>6.0) return no(words.centerDrift)
         val neutral=MeanRotation().apply { for(i in intArrayOf(0,3,6))add(q[i]) }.mean()!!
         val map=intArrayOf(1,2,4,5)
         val moves=map.map { i ->
             val d=neutral.inverse()*q[i]
             val a=d.difference(Rotation.IDENTITY)
-            if(a<6.0)return no("「${short[i]}」幅度偏小。请轻转约 15°，然后停住。")
-            if(a>45.0)return no("「${short[i]}」幅度过大。约 15° 就够了。")
+            if(a<6.0)return no(words.tooSmall(short[i]))
+            if(a>45.0)return no(words.tooLarge(short[i]))
             // The two antipodes of a unit quaternion represent the same pose.
             if(d.w<0.0) Rotation(-d.w,-d.x,-d.y,-d.z) else d
         }
-        val v=moves.map{Axis3.of(it).unit()?:return no("转动角度不足。")}
-        if((v[0] dot v[1])>-.82)return no("左右动作方向不一致，转头时请保持视线水平。")
-        if((v[2] dot v[3])>-.82)return no("抬头和低头方向不一致，点头时尽量不要转向。")
-        val axes=X3Axes.fit(v[0]-v[1],v[2]-v[3])?:return no("未分出两条独立的轴。请把转头和点头分开做。")
+        val v=moves.map{Axis3.of(it).unit()?:return no(words.notEnough)}
+        if((v[0] dot v[1])>-.82)return no(words.turnsMisaligned)
+        if((v[2] dot v[3])>-.82)return no(words.nodsMisaligned)
+        val axes=X3Axes.fit(v[0]-v[1],v[2]-v[3])?:return no(words.singleAxis)
         val a=moves.map(axes::project)
         val main=doubleArrayOf(a[0].right,-a[1].right,a[2].up,-a[3].up)
         val cross=doubleArrayOf(a[0].up,a[1].up,a[2].right,a[3].right)
         if(main.indices.any { main[it]<5.5 || abs(cross[it])>min(5.0,main[it]*.34) })
-            return no("两个方向混在一起。请分开做水平和俯仰动作。")
-        val stats=String.format(Locale.ROOT,"右转 %+.1f°    左转 %+.1f°\n抬头 %+.1f°    低头 %+.1f°\n回正偏差 %.1f°\n%s",
+            return no(words.mixedAxes)
+        val stats=String.format(Locale.ROOT,words.axisReport,
             a[0].right,a[1].right,a[2].up,a[3].up,error,data)
-        return Result("双轴校准完成",stats,axes,error)
+        return Result(words.calibratedTitle,stats,axes,error)
     }
 }

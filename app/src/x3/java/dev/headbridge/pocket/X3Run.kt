@@ -27,7 +27,7 @@ internal class X3Run(wasPending:Boolean=false) {
         until=now+minutes*60_000L
         phase=Phase.PREPARE
         lastPing=now
-        note="正在核对 X3 的音频和头姿通道"
+        note=words.checkingX3
         return true
     }
     // The "live" transition both checks the current proof and advances the
@@ -45,8 +45,8 @@ internal class X3Run(wasPending:Boolean=false) {
         if(code=="prove")extraProof=true
         phase=target
         note=when(phase){
-            Phase.RECONNECT->"耳机正在重连，请保持双耳佩戴"
-            Phase.PRIME->if(extraProof)"通话服务已恢复，请轻轻转头复核" else "正在检查角度，请轻轻转头"
+            Phase.RECONNECT->words.keepWearing
+            Phase.PRIME->if(extraProof)words.provePrompt else words.checkPrompt
             else->""
         }
         return true
@@ -54,7 +54,7 @@ internal class X3Run(wasPending:Boolean=false) {
     fun ping(now:Long){
         if(now>=lastPing && managed)lastPing=now
     }
-    fun end(now:Long,why:String="正在恢复耳机设置") {
+    fun end(now:Long,why:String=words.restoringEarbuds) {
         if(!managed || phase==Phase.ENDING)return
         phase=Phase.ENDING
         note=why
@@ -63,7 +63,7 @@ internal class X3Run(wasPending:Boolean=false) {
     fun finish(confirmed:Boolean,untouched:Boolean=false){
         val clean=confirmed && (!untouched || !pendingBefore)
         phase=if(clean)Phase.IDLE else Phase.VERIFY
-        note=if(clean)if(untouched)"准备已取消，设置未更改" else "已核对恢复结果" else "恢复待确认，请接电脑核对"
+        note=if(clean)if(untouched)words.unchanged else words.restoreVerified else words.restorePending
         until=0
         lastPing=0
         pendingBefore=!clean
@@ -74,7 +74,7 @@ internal class X3Run(wasPending:Boolean=false) {
         if(phase==Phase.ENDING){
             if(now-restoreAt>110000)finish(false)
         }else if(now>=until || now-lastPing>(if(waiting)90000L else 13000L) || now<lastPing){
-            end(now,if(now>=until)"准备时限已到，正在结束" else "准备程序中断，等待恢复结果")
+            end(now,if(now>=until)words.setupExpired else words.helperLost)
         }
     }
 }

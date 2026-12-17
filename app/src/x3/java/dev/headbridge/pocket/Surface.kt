@@ -96,10 +96,25 @@ internal class Surface(val activity:Activity){
     private var activeDialog:Dialog?=null
     val shown get()=activeDialog?.isShowing==true
     fun dismiss(){activeDialog?.dismiss()}
-    inner class Sheet(val title:String) {
+    inner class Sheet(title:String) {
         val box=column()
         val dialog=Dialog(activity,android.R.style.Theme_Material_NoActionBar)
         var end:(()->Unit)?=null
+        private val heading = label(title, 21, Ink.paper, true)
+        private val footer = column()
+
+        fun replacePage(title: String) {
+            heading.set(title)
+            box.removeAllViews()
+            footer.removeAllViews()
+            (box.parent as? ScrollView)?.scrollTo(0, 0)
+        }
+
+        /** Keep the action above the gesture area, even with a large font. */
+        fun pinButton(title: String, block: () -> Unit) {
+            footer.removeAllViews()
+            footer.add(action(title, true, block), top = 12)
+        }
         fun close(){dialog.dismiss()}
         fun button(s:String,accent:Boolean=true,block:()->Unit){
             box.add(action(s,accent,block),top=12)
@@ -111,20 +126,25 @@ internal class Surface(val activity:Activity){
         fun show(keep:Boolean=false):Sheet {
             dismiss()
             val inside=column().apply{
-                pad(20,19)
+                pad(20, if (activity.resources.configuration.screenHeightDp < 500) 11 else 19)
                 background=shape(Ink.panel,26)
                 add(row().apply{
-                    add(label(title,21,Ink.paper,true),0,WRAP,1f)
-                    add(iconButton(Mark.CLOSE,"关闭"){close()},44,44)
+                    add(heading,0,WRAP,1f)
+                    add(iconButton(Mark.CLOSE,words.close){close()},48,48)
                 })
-                add(box)
+                // Keep the title and close control reachable when scrolling.
+                add(scroll(box).apply {
+                    isVerticalScrollBarEnabled = true
+                    isScrollbarFadingEnabled = false
+                    scrollBarStyle = View.SCROLLBARS_OUTSIDE_INSET
+                }, FILL, WRAP, 1f)
+                add(footer)
+                isClickable = true
             }
             val content=FrameLayout(activity).apply{
-                val scroll=scroll(inside)
-                addView(scroll,FrameLayout.LayoutParams(min(dp(492),metrics.widthPixels-dp(24)),WRAP,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+                addView(inside,FrameLayout.LayoutParams(min(dp(492),metrics.widthPixels-dp(24)),WRAP,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
                 isClickable=true
                 setOnClickListener{close()}
-                scroll.isClickable=true
                 setPadding(0,dp(22),0,dp(12))
             }
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)

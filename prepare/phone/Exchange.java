@@ -60,6 +60,6 @@ final class Exchange {
         else throw new IOException();
     }
     boolean complete(){return setup==4&&oesf&&vdsf;}
-    String summary(){return "通话能力协商 "+setup+"/4 · OESF "+oesf+" · VDSF "+vdsf+
-        " · 有厂商标识询问 "+idAsked+" · 有传输模式询问 "+modeAsked+(answered?" · 已答本机小米厂商编号":" · 未发送厂商标识");}
+    String summary(){return "Call profile negotiation "+setup+"/4 · OESF "+oesf+" · VDSF "+vdsf+
+        " · Vendor ID requested "+idAsked+" · Transport mode requested "+modeAsked+(answered?" · Sent the Xiaomi vendor ID for this phone":" · No vendor ID sent");}
 }

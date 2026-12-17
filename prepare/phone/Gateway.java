@@ -31,7 +31,7 @@ final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
     void log(String text){Pilot.trace(text);}
     boolean initialize()throws Exception{
         if(!a.isEnabled()||!a.getProfileProxy(c,this,type)||!ready.await(3,TimeUnit.SECONDS)||hfp==null){
-            log("手机未提供通话耳机服务代理");return false;
+            log("Headset call service unavailable.");return false;
         }
         return true;
     }
@@ -105,7 +105,7 @@ final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
         try {
             s.connect();monitoring=true;
             if(!s.isConnected()||!d.equals(s.getRemoteDevice())||!conditions()||!same())return;
-            log("已配对 X3 的加密通话控制通道可用 · 未打开语音");
+            log("Encrypted call control is ready on the paired X3. Voice audio is off.");
             int battery=c.getSystemService(android.os.BatteryManager.class).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
             int level=Math.min(5,Math.max(0,(battery+10)/20));
             Exchange ex=reportLocal?Exchange.matchedPhone(level,android.os.Build.MANUFACTURER,android.os.Build.DEVICE):new Exchange(level);
@@ -125,7 +125,7 @@ final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
             }
             log(ex.summary());
             if(ex.complete()&&conditions()&&same()){
-                if(during==null)log("已完成本机能力应答，请以随后系统显示的 HID 状态为准");
+                if(during==null)log("Local capabilities sent. Check the HID state reported by Android.");
                 else {
                     // Keep servicing the same secure channel. A blocking read also
                     // detects peer EOF, not just the local socket's connected flag.
@@ -139,13 +139,13 @@ final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
                         }catch(Exception e){} finally{live.set(false);}
                     },"X3-Reply");
                     reader.setDaemon(true);reader.start();
-                    log("X3_HOLD · 两项能力已应答，保留同一通话控制连接。");
+                    log("X3_HOLD · Answered both requests. Keeping the same call control connection open.");
                     try{
                         during.take(()->live.get()&&s.isConnected()&&s==hfLink&&conditions()&&same());
                     }finally{
                         boolean ok=live.get()&&s.isConnected()&&s==hfLink&&conditions();
                         live.set(false);stopLink();reader.join(500);
-                        log("X3_HOLD_END · 应答后 "+(SystemClock.elapsedRealtime()-complete)+" 毫秒 · 结束时仍连 "+ok);
+                        log("X3_HOLD_END · Time after reply "+(SystemClock.elapsedRealtime()-complete)+" ms · Still connected "+ok);
                     }
                 }
             }
@@ -194,7 +194,7 @@ final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
                 open.invoke(hfp,d);
             }
             if(waitFor(2,6500) && same())needRestore=false;
-        }catch(Exception e){log("通话连接需复核");}
+        }catch(Exception e){log("Check the call connection.");}
     }
     public void close(){try{restoreHfp();}finally{if(hfp!=null)a.closeProfileProxy(type,hfp);}}
 }

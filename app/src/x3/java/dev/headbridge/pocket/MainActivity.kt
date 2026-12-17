@@ -19,6 +19,7 @@ class MainActivity:Activity(){
     private lateinit var s:Session
     private val handler=Handler(Looper.getMainLooper())
     private var afterPermission:(()->Unit)?=null
+    private var deniedPermission:(()->Unit)?=null
     private var picker:CameraPicker?=null
     private var shown=false
     private lateinit var scope:Scope
@@ -39,6 +40,8 @@ class MainActivity:Activity(){
     private lateinit var modeText:TextView
     private lateinit var legend:LinearLayout
     private lateinit var settingsButton:View
+    private var steps: LinearLayout? = null
+    private var highlightedStep = -1
     private var lastUiText=0L
     private var lastKeep=false
     private var lastButton=""
@@ -56,28 +59,51 @@ class MainActivity:Activity(){
             orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Ink.base)
         }
+        lastButton = ""
+        cachedProfile = null
+        highlightedStep = -1
+        lastBadge = -1L
         val available=resources.configuration.screenWidthDp
         val landscape=available>=620 && available>resources.configuration.screenHeightDp
-        val narrow=available<368
+        val narrow=available<368 || (landscape && available<776)
         val small=short && !landscape
+        val compact=landscape || (small && resources.configuration.screenHeightDp<690)
         val side=if(narrow)15 else 20
         val inner=if(narrow)14 else 18
         val content=column()
         val footer=column()
+        badge=label("",13,Ink.green,true).apply{
+            gravity=Gravity.CENTER
+            minimumHeight = dp(48)
+            pad(10,10)
+            click(Ink.leaf,12){
+                if(s.phase==X3Run.Phase.ACTIVE){
+                    if(s.busy)s.stop()
+                    endPrompt()
+                }
+            }
+        }
         val top=row().apply{
-            setPadding(dp(side),dp(6),dp(side-7),dp(8))
+            setPadding(dp(side),dp(if(compact)1 else 6),dp(side-7),dp(if(compact)3 else 8))
             add(glyph(Mark.LOGO,Ink.green),25,25,right=10)
-            add(label("随望",22,Ink.paper,true).apply{letterSpacing=.025f},WRAP)
+            add(label(words.appName,22,Ink.paper,true).apply{letterSpacing=.025f},WRAP)
             space()
-            add(iconButton(Mark.HELP,"使用帮助"){help()},44,44)
-            settingsButton=iconButton(Mark.SETTING,"跟随设置"){settings()}
-            add(settingsButton,44,44,left=2)
+            if (landscape) add(badge, WRAP, right = 12)
+            add(iconButton(Mark.HELP,words.helpLabel){help()},48,48)
+            settingsButton=iconButton(Mark.SETTING,words.settingsTitle){settings()}
+            add(settingsButton,48,48,left=2)
         }
         fun number(caption:String):Pair<TextView,View>{
             val t=label("—",if(narrow)26 else 29,Ink.paper,true).one().apply{
                 gravity=Gravity.CENTER
                 fontFeatureSettings="tnum"
                 setAutoSizeTextTypeUniformWithConfiguration(17,if(narrow)26 else 29,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+            }
+            // Keep the mode row and timer visible on short phones. The footer
+            // stays fixed even when larger system fonts require scrolling.
+            if(compact)return t to row().apply {
+                add(label(caption,12,Ink.mid,true),WRAP,left=8,right=4)
+                add(t,0,34,1f,right=5)
             }
             val v=column().apply{
                 add(t,h=39)
@@ -87,8 +113,9 @@ class MainActivity:Activity(){
         }
         val stage=column().apply{
             background=shape(Ink.panel,24,Ink.line)
-            setPadding(dp(inner),dp(if(small)11 else 15),dp(inner),dp(if(small)10 else 16))
-            headline=label("跟随预览",16,Ink.paper,true)
+            val inset=if(compact)8 else if(small)11 else 15
+            setPadding(dp(inner),dp(inset),dp(inner),dp(if(compact)7 else if(small)10 else 16))
+            headline=label(words.preview,16,Ink.paper,true)
             dot=glyph(Mark.DOT,Ink.dim)
             status=label("",12,Ink.dim,true).one()
             add(row().apply{
@@ -100,9 +127,15 @@ class MainActivity:Activity(){
             // Keep the primary controls visible at ordinary text sizes.
             val room=resources.configuration.screenHeightDp
             val area=if(landscape)(room-275).coerceIn(114,210) else min((available*.49).toInt(),(room-580).coerceIn(132,260)).coerceAtLeast(130)
-            add(scope,h=if(small)area-12 else area,top=if(short)7 else 12,bottom=if(short)4 else 9)
-            val (h,horizontal)=number("水平")
-            val (v,vertical)=number("俯仰")
+            val chartHeight=when{
+                landscape->area
+                compact->(room-510).coerceIn(90,120)
+                small->area-12
+                else->area
+            }
+            add(scope,h=chartHeight,top=if(compact)3 else if(short)7 else 12,bottom=if(compact)2 else if(short)4 else 9)
+            val (h,horizontal)=number(words.pan)
+            val (v,vertical)=number(words.tilt)
             yaw=h;pitch=v
             add(row().apply{
                 add(horizontal,0,WRAP,1f)
@@ -112,12 +145,12 @@ class MainActivity:Activity(){
             legend=row().apply{
                 gravity=Gravity.CENTER
                 add(glyph(Mark.DOT,Ink.green),13,13)
-                add(label("镜头目标",12,Ink.mid),WRAP,left=4)
+                add(label(words.target,12,Ink.mid),WRAP,left=4)
                 add(glyph(Mark.DOT,Ink.orange),13,13,left=20)
-                add(label("相机反馈",12,Ink.mid),WRAP,left=4)
+                add(label(words.camera,12,Ink.mid),WRAP,left=4)
             }
             legend.visibility=View.GONE
-            add(legend,top=if(small)7 else 12)
+            add(legend,top=if(compact)4 else if(small)7 else 12)
         }
         fun device(ear:Boolean):View=row().apply {
             val icon=glyph(if(ear)Mark.EAR else Mark.POCKET)
@@ -125,14 +158,18 @@ class MainActivity:Activity(){
                 background=shape(Ink.high,13)
                 addView(icon,FrameLayout.LayoutParams(dp(23),dp(23),Gravity.CENTER))
             }
-            val sub=label("",13,Ink.dim).one()
+            val sub=label("",13,Ink.dim).apply{
+                maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
+            }
             if(ear){x3Text=sub;x3Mark=icon}else{camText=sub;camMark=icon}
-            val devicePad=when{small->8;short->11;else->14}
+            val devicePad=when{landscape->4;compact->6;small->8;short->11;else->14}
             setPadding(dp(inner-1),dp(devicePad),dp(inner-1),dp(devicePad))
-            add(image,40,40,right=13)
+            val tile=if(compact)35 else 40
+            minimumHeight=dp(48)
+            add(image,tile,tile,right=if(compact)10 else 13)
             add(column().apply{
                 add(label(if(ear)"Enco X3" else "Osmo Pocket 3",16,Ink.paper,true).one())
-                add(sub,top=4)
+                add(sub,top=if(landscape)1 else 4)
             },0,WRAP,1f)
             add(glyph(Mark.CHEVRON,Ink.dim),17,17,left=6)
             click(0,18){if(ear)earMenu() else cameraMenu()}
@@ -140,7 +177,7 @@ class MainActivity:Activity(){
         val devices=column().apply{
             background=shape(Ink.panel,21)
             add(device(true))
-            line(this,inner+52)
+            line(this,inner+if(compact)44 else 52)
             add(device(false))
         }
         profileText=label("",14,Ink.paper,true).one()
@@ -150,40 +187,52 @@ class MainActivity:Activity(){
             add(profileText,0,WRAP,1f)
             add(modeText,WRAP,right=9)
             add(glyph(Mark.CHEVRON,Ink.dim),16,16)
+            minimumHeight=dp(48)
             pad(16,if(short)10 else 15)
             click(Ink.panel,17){settings()}
         }
-        badge=label("",13,Ink.green,true).apply{
-            gravity=Gravity.CENTER
-            pad(10,10)
-            click(Ink.leaf,12){
-                if(s.phase==X3Run.Phase.ACTIVE){
-                    if(s.busy)s.stop()
-                    endPrompt()
+        // The progress row shares its place with the USB timer on tall phones.
+        val config = resources.configuration
+        steps = if (!landscape && !narrow && config.screenHeightDp >= 820 && config.fontScale <= 1.15f) {
+            row().apply {
+                for ((index, name) in words.setupStages.withIndex()) {
+                    if (index > 0) add(View(this@MainActivity).apply { setBackgroundColor(Ink.line) }, 14, 1)
+                    add(label(name, 13, Ink.dim, true).one().apply {
+                        gravity = Gravity.CENTER
+                        setAutoSizeTextTypeUniformWithConfiguration(11, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                    }, 0, 34, 1f)
                 }
             }
-        }
+        } else null
         content.apply{
             setPadding(dp(side),0,dp(side),dp(4))
             if(!landscape)add(stage)
-            add(devices,top=if(landscape)0 else if(short)12 else 16)
-            add(style,top=if(short)8 else 12)
-            add(badge,top=if(short)7 else 10)
+            add(devices,top=if(landscape)0 else if(compact)8 else if(short)12 else 16)
+            add(style,top=if(compact)6 else if(short)8 else 12)
+            if (!landscape) add(badge,top=if(compact)6 else if(short)7 else 10)
+            steps?.let { add(it, top = 12) }
         }
         hint=label("",13,Ink.mid).apply{gravity=Gravity.CENTER;maxLines=2;ellipsize=TextUtils.TruncateAt.END}
         recenter=row().apply{
+            contentDescription=words.recenter
             gravity=Gravity.CENTER
-            add(glyph(Mark.CENTER,Ink.paper),20,20,right=6)
-            add(label("回正",15,Ink.paper,true),WRAP)
+            if(!narrow)add(glyph(Mark.CENTER,Ink.paper),18,18,right=6)
+            add(label(words.recenter,15,Ink.paper,true).one().apply{
+                gravity=Gravity.CENTER
+                setAutoSizeTextTypeUniformWithConfiguration(12,15,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+            },if(narrow)74 else 70,36)
             click(Ink.high,17){s.center();haptics;update(true)}
         }
-        primary=action("连接 Enco X3"){mainAction()}
+        primary=action(words.connectX3){mainAction()}.one().apply{
+            setAutoSizeTextTypeUniformWithConfiguration(12,16,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+        }
         footer.apply{
-            setPadding(dp(side),dp(8),dp(side),dp(if(short)10 else 15))
-            add(hint,bottom=if(short)7 else 11)
+            setPadding(dp(side),dp(if(compact)4 else 8),dp(side),dp(if(compact)7 else if(short)10 else 15))
+            add(hint,bottom=if(compact)5 else if(short)7 else 11)
             add(row().apply{
-                add(recenter,if(narrow)90 else 100,55,right=11)
-                add(primary,0,55,1f)
+                val buttonHeight=if(compact)50 else 55
+                add(recenter,if(narrow)94 else 108,buttonHeight,right=10)
+                add(primary,0,buttonHeight,1f)
             })
         }
         val screen=cappedColumn(if(landscape)1060 else 544).apply{
@@ -215,19 +264,19 @@ class MainActivity:Activity(){
     private var cachedProfile:Response?=null
     private var lastBadge=-1L
     private fun button():String=when{
-        s.busy->if(s.active)"停止跟随" else "取消启动"
-        s.phase==X3Run.Phase.ENDING->"正在恢复"
-        s.setup.waiting->"取消准备"
-        s.setup.needsCheck && !s.hasInput->"核对与恢复"
-        !s.hasInput->"连接 Enco X3"
-        s.checkingInput->"取消连接"
-        !s.live && s.subscribed->"检查播放"
-        !s.live ->"连接帮助"
-        !s.stream.calibrated->"校准方向"
-        !s.hasCamera->"连接 Pocket 3"
-        !s.cameraReady->"查看相机连接"
-        s.setup.needsCheck->"核对设置"
-        else->"开始跟随"
+        s.busy->if(s.active)words.stopTracking else words.cancelStart
+        s.phase==X3Run.Phase.ENDING->words.restoring
+        s.setup.waiting->words.cancelSetup
+        s.setup.needsCheck && !s.hasInput->words.checkRestore
+        !s.hasInput->words.connectX3
+        s.checkingInput->words.cancelConnect
+        !s.live && s.subscribed->words.checkPlayback
+        !s.live ->words.connectionHelp
+        !s.stream.calibrated->words.calibrate
+        !s.hasCamera->words.connectPocket
+        !s.cameraReady->words.cameraStatus
+        s.setup.needsCheck->words.checkSettings
+        else->words.startTracking
     }
     private fun update(force:Boolean=false)=with(view){
         val goal=s.shownTarget
@@ -239,14 +288,14 @@ class MainActivity:Activity(){
         val connected=s.hasInput
         val hue=when {s.setupBusy->Ink.orange;s.live->Ink.green;s.hasInput->Ink.orange;else->Ink.dim}
         val tag=when{
-            s.active->"跟随中"
-            s.pendingStart->"启动中"
-            s.setupBusy->"准备中"
+            s.active->words.tracking
+            s.pendingStart->words.starting
+            s.setupBusy->words.settingUp
             s.live->"${s.stream.hz(System.nanoTime())} Hz"
-            s.hasInput->"等待角度"
-            else->"未连接"
+            s.hasInput->words.waitingAngles
+            else->words.offline
         }
-        headline.set(if(busy)"实时跟随" else "跟随预览")
+        headline.set(if(busy)words.liveAngles else words.preview)
         legend.visibility=if(busy)View.VISIBLE else View.GONE
         status.set(tag)
         if(status.currentTextColor!=hue)status.setTextColor(hue)
@@ -262,16 +311,34 @@ class MainActivity:Activity(){
             val gainText=String.format(Locale.ROOT,"%.2f×",s.gain)
             profileText.set("${s.response.caption}  ·  $gainText")
         }
-        modeText.set(if(s.background)"允许后台" else "仅前台")
+        modeText.set(if(s.background)words.backgroundOn else words.foregroundOnly)
         settingsButton.alpha=if(busy).45f else 1f
         val remaining=s.setup.remaining(SystemClock.elapsedRealtime())
         val timed=s.setup.managed
         badge.visibility=if(timed && !s.setupBusy)View.VISIBLE else View.GONE
         if(timed && !s.setupBusy && lastBadge!=remaining){
             lastBadge=remaining
-            badge.set("准备剩余 ${remaining/60}:${(remaining%60).toString().padStart(2,'0')}   ·   结束并恢复   ›")
+            badge.set(words.timer("${remaining/60}:${(remaining%60).toString().padStart(2,'0')}"))
             val color=if(s.setup.needsCheck || remaining<61L)Ink.orange else Ink.green
             if(color!=badge.currentTextColor)badge.setTextColor(color)
+        }
+        steps?.let { row ->
+            row.visibility = if (timed || busy || s.setupBusy) View.GONE else View.VISIBLE
+            val step = when {
+                !s.live -> 0
+                !s.stream.calibrated -> 1
+                !s.cameraReady -> 2
+                else -> 3
+            }
+            if (highlightedStep != step) {
+                highlightedStep = step
+                words.setupStages.forEachIndexed { i, title ->
+                    val label = row.getChildAt(i * 2) as TextView
+                    label.setTextColor(if (i == step) Ink.green else if (i < step) Ink.mid else Ink.dim)
+                    label.set(if (i < step) "✓ $title" else title)
+                    label.contentDescription = if (i == step) "${words.progressLabel} $title" else null
+                }
+            }
         }
         hint.set(s.guide)
         val showReset=connected && s.live && !busy && !s.setupBusy
@@ -312,7 +379,7 @@ class MainActivity:Activity(){
         if(s.busy || s.setup.managed)return
         val perms=if(Build.VERSION.SDK_INT>=31)listOf(BLUETOOTH_CONNECT) else emptyList()
         permit(perms){
-            if(!s.listen()){toast("请保持随望在前台");return@permit}
+            if(!s.listen()){toast(words.keepOpen);return@permit}
             update(true)
             // Binding the reader is asynchronous. Never cover a successful
             // connection with setup instructions or leave a failed preview
@@ -335,25 +402,30 @@ class MainActivity:Activity(){
             handler.postDelayed(inspect,1200)
         }
     }
-    private fun permit(names:List<String>,then:()->Unit){
+    private fun permit(names:List<String>,onDenied:(()->Unit)?=null,then:()->Unit){
         if(afterPermission!=null)return
         val missing=names.filter { checkSelfPermission(it)!=PackageManager.PERMISSION_GRANTED }
         if(missing.isEmpty())then() else {
             afterPermission=then
+            deniedPermission=onDenied
             requestPermissions(missing.toTypedArray(),51)
         }
     }
     override fun onRequestPermissionsResult(code:Int,perms:Array<out String>,results:IntArray){
         super.onRequestPermissionsResult(code,perms,results)
         val callback=afterPermission
+        val denied=deniedPermission
         afterPermission=null
+        deniedPermission=null
         if(code!=51)return
         if(results.isNotEmpty() && results.all{it==PackageManager.PERMISSION_GRANTED}){
             window.decorView.post{if(!isFinishing && shown)callback?.invoke()}
+        }else if (denied != null) {
+            window.decorView.post { if (!isFinishing && shown) denied() }
         }else with(view){
-            sheet("需要设备权限").apply{
-                text("请允许附近设备权限，以确认蓝牙耳机或连接 Pocket 3。如需后台跟随，还要允许通知，方便随时停止。")
-                button("应用权限设置"){
+            sheet(words.permissionTitle).apply{
+                text(words.permissionDetail)
+                button(words.permissionButton){
                     close()
                     runCatching{startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
                 }
@@ -397,31 +469,32 @@ class MainActivity:Activity(){
     }
 
     private fun earMenu(problem:String?=null):Unit=with(view){
-        if(s.busy){toast("请先停止跟随");return@with}
+        if(s.busy){toast(words.stopFirst);return@with}
         if(s.setupBusy){if(s.setup.waiting)endPrompt();return@with}
         val d=sheet("Enco X3")
         with(d) {
             if(s.setup.needsCheck) {
-                header("上次恢复待核对")
-                text("上次结束后，手机没有收到完整的恢复回执。请连接原电脑，在准备工具中选「核对与恢复」。先不要重复切换音效。",Ink.orange)
+                header(words.lastSessionTitle)
+                text(words.lastSessionDetail,Ink.orange)
             }
             if(s.setup.needsCheck && !s.hasInput){
-                button("知道了"){close()}
+                button(words.ok){close()}
             }else if(!s.hasInput || !s.subscribed){
-                header("连接准备")
+                header(words.earbudsTitle)
                 if(!problem.isNullOrBlank())text(problem,Ink.orange,14)
-                text("戴好两只耳机，只连小米。在蓝牙设置里选择 LHDC，把音乐输出切到 X3。")
-                text("首次连接或耳机重连后，把手机接电脑，运行「随望准备」。电脑提示就绪后再拔线。")
-                text("耳机自带空间音频会暂时关闭。结束时保持耳机连接，等到恢复确认。",Ink.dim,13)
-                if(s.hasInput && !s.setup.managed)button("退出读取，等待电脑准备",false){close();s.endInput();update(true)}
-                if(!s.setup.managed)button(if(s.hasInput)"重试读取" else "读取已有角度"){
+                text(words.earbudsFit)
+                if(!s.setup.managed)button(if(s.hasInput)words.retryMotion else words.readMotion){
                     close();handler.post{connectX3()}
                 }
-                button("打开蓝牙设置",false){
+                button(words.bluetoothSettings,false){
                     close()
                     runCatching{startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))}
                 }
-                if(s.setup.managed)button("结束并恢复",false){close();endPrompt()}
+                header(words.needSetup)
+                text(words.firstSetup)
+                text(words.temporaryEffects,Ink.dim,13)
+                if(s.hasInput && !s.setup.managed)button(words.stopForSetup,false){close();s.endInput();update(true)}
+                if(s.setup.managed)button(words.endRestore,false){close();endPrompt()}
             }else{
                 val detail=label("",14,Ink.mid).apply{setLineSpacing(dp(4).toFloat(),1f)}
                 box.add(detail,top=10)
@@ -431,8 +504,8 @@ class MainActivity:Activity(){
                     val now=System.nanoTime()
                     detail.set(s.stream.summary(now))
                     val a=s.stream.angles(now)
-                    val prefix=if(s.stream.calibrated)"头部" else "预估"
-                    stat.set(if(a==null)"正视并停稳后显示头部角度" else "${prefix}水平 ${fmt(a.right)}     俯仰 ${fmt(a.up)}")
+                    val prefix=if(s.stream.calibrated)words.head else words.estimate
+                    stat.set(if(a==null)words.faceForAngles else words.headAngles(prefix, fmt(a.right), fmt(a.up)))
                 }
                 redraw()
                 val tick=object:Runnable{
@@ -442,19 +515,19 @@ class MainActivity:Activity(){
                 }
                 handler.postDelayed(tick,500)
                 end={handler.removeCallbacks(tick)}
-                text(if(s.silence)"静音音轨已开启，正常播放音乐时也可关闭。"
-                     else "需要持续播放。没有音乐时，可试静音音轨。",Ink.mid,14)
-                button(if(s.silence)"关闭静音音轨" else "开启静音音轨",false){
+                text(if(s.silence)words.silentOn
+                     else words.silentHint,Ink.mid,14)
+                button(if(s.silence)words.silentStop else words.silentStart,false){
                     close();s.quiet(!s.silence);update(true)
                 }
-                if(s.canCheck)button(if(s.stream.calibrated)"重新校准" else "校准方向"){
+                if(s.canCheck)button(if(s.stream.calibrated)words.recalibrate else words.calibrate){
                     close();checkIntro()
                 }
-                if(s.stream.calibration!=null)button("上次校准结果",false){
+                if(s.stream.calibration!=null)button(words.lastCalibration,false){
                     val report=s.stream.calibration
                     close();if(report!=null)finishSheet(report)
                 }
-                button(if(s.setup.managed)"结束并恢复" else "断开耳机输入",false){
+                button(if(s.setup.managed)words.endRestore else words.disconnectInput,false){
                     close();if(s.setup.managed)endPrompt() else {s.endInput();update(true)}
                 }
             }
@@ -462,40 +535,46 @@ class MainActivity:Activity(){
         d.show()
     }
     private fun endPrompt()=with(view){
-        sheet("结束本次准备？").apply{
-            text("停止读取耳机角度、断开相机，并恢复准备前的设置。请保持耳机连接，等恢复完成后再收盒。")
-            button("结束并恢复"){close();s.endInput();update(true)}
+        sheet(words.endTitle).apply{
+            text(words.endDetails)
+            button(words.endRestore){close();s.endInput();update(true)}
         }.show()
         Unit
     }
     private fun help()=with(view){
-        if(s.busy){toast("请先停止跟随");return@with}
-        sheet("使用随望").apply{
-            header("1   连接 Enco X3")
-            text("只连小米，选择 LHDC。第一次用 USB 运行电脑上的「随望准备」。如果手机已经能读到角度，直接连接即可。")
-            header("2   校准方向")
-            text("戴好两耳，保持播放。正视、左右转头、抬头和低头，跟着提示做。停稳时点「回正」，重新选正前方。")
-            header("3   连接 Pocket 3")
-            text("相机开机，云台选跟随模式。退出其他控制应用，在随望点选相机，确认配对和 Wi-Fi。")
-            header("4   开始跟随")
-            text("绿色点是按倍率计算的镜头目标，金色环是相机相对起始位置的反馈。锁屏或角度中断会停控。恢复连接后需手动开始。")
-            text("收起耳机前，点 Enco X3 结束并恢复。\n随望 0.7.0   ·   仅用耳机头姿",Ink.dim,13)
-            if(s.hasSummary)button("查看联调摘要",false){
+        if(s.busy){toast(words.stopFirst);return@with}
+        sheet(words.helpTitle).apply{
+            header(words.helpEarbuds)
+            text(words.helpEarbudsBody)
+            header(words.helpCalibrate)
+            text(words.helpCalibrateBody)
+            header(words.helpCamera)
+            text(words.helpCameraBody)
+            header(words.helpStart)
+            text(words.helpStartBody)
+            text(words.helpEnd,Ink.dim,13)
+            if(s.hasSummary)button(words.viewSummary,false){
                 close()
-                sheet("联调摘要").apply{
+                sheet(words.summaryTitle).apply{
                     text(s.summary(),Ink.paper,15)
-                    text("帧龄是控制时距耳机采样的时间。运动到画面变化的总延迟需要在真机上另测。仅保留本次打开应用时的统计。",Ink.dim,13)
-                    button("完成"){close()}
+                    text(words.summaryExplanation,Ink.dim,13)
+                    button(words.done){close()}
                 }.show()
             }
-            button("我知道了"){close()}
+            button(words.ok){close()}
         }.show()
         Unit
     }
-    private fun settings():Unit=with(view){
-        if(s.busy){toast("请先停止跟随再调整");return@with}
-        val d=sheet("跟随设置")
-        var mode=s.response
+    private fun settings(
+        initialMode: Response = s.response,
+        initialGain: Double = s.gain,
+        reversePan: Boolean = s.reverseYaw,
+        reverseTilt: Boolean = s.reversePitch,
+        backgroundAllowed: Boolean = s.background
+    ):Unit=with(view){
+        if(s.busy){toast(words.settingsBusy);return@with}
+        val d=sheet(words.settingsTitle)
+        var mode=initialMode
         val buttons=ArrayList<TextView>()
         val info=label("",13,Ink.mid)
         fun paint(){
@@ -506,13 +585,32 @@ class MainActivity:Activity(){
                 b.isSelected=picked
             }
             info.set(when(mode){
-                Response.CINEMA->"减缓起停，适合小幅构图。"
-                Response.NORMAL->"压低轻微晃动，转头时及时跟上。"
-                Response.DIRECT->"转向响应更快，保留更多小动作。"
+                Response.CINEMA->words.smoothHint
+                Response.NORMAL->words.naturalHint
+                Response.DIRECT->words.quickHint
             })
         }
         with(d){
-            header("响应")
+            fun secondary(title: String) = label(title, 14, Ink.green, true).apply {
+                gravity = Gravity.CENTER
+                pad(14, 0)
+                minHeight = dp(48)
+            }
+            val language = secondary(words.switchLanguage)
+            val reset = secondary(words.defaults)
+            box.add(row().apply {
+                add(label(words.language, 15, Ink.paper, true), 0, WRAP, 1f)
+                add(language, WRAP)
+            }, top = 8)
+            if (!s.canChangeLanguage) {
+                language.alpha = .45f
+                text(words.languageHint, Ink.dim, 13)
+            }
+            line(box)
+            box.add(row().apply {
+                add(label(words.response, 15, Ink.paper, true), 0, WRAP, 1f)
+                add(reset, WRAP)
+            }, top = 4)
             box.add(row().apply{
                 for((i,p) in Response.entries.withIndex()){
                     val b=label(p.caption,15,Ink.paper,true).apply{
@@ -520,18 +618,22 @@ class MainActivity:Activity(){
                         isFocusable=true
                         setOnClickListener{mode=p;paint()}
                     }
-                    buttons+=b;add(b,0,46,1f,left=if(i==0)0 else 8)
+                    buttons+=b;add(b,0,48,1f,left=if(i==0)0 else 8)
                 }
-            },top=11)
+            },top=1)
             box.add(info,top=9)
             paint()
             val scale=label("",16,Ink.green,true)
-            box.add(row().apply{add(label("跟随倍率",15,Ink.paper,true),0,WRAP,1f);add(scale,WRAP)},top=23)
+            val preview = label("", 14, Ink.paper)
+            box.add(row().apply{add(label(words.gain,15,Ink.paper,true),0,WRAP,1f);add(scale,WRAP)},top=23)
             val bar=SeekBar(this@MainActivity).apply{
                 max=18
-                contentDescription="跟随倍率"
-                progress=((s.gain-.3)/.05).roundToInt()
-                fun updateScale(v:Int){scale.set(String.format(Locale.ROOT,"%.2f×",.3+v*.05))}
+                contentDescription=words.gain
+                progress=((initialGain-.3)/.05).roundToInt()
+                fun updateScale(v:Int) {
+                    scale.set(String.format(Locale.ROOT,"%.2f×",.3+v*.05))
+                    preview.set(String.format(Locale.ROOT, words.gainHint, v + 6))
+                }
                 updateScale(progress)
                 setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
                     override fun onStartTrackingTouch(b:SeekBar){}
@@ -539,54 +641,98 @@ class MainActivity:Activity(){
                     override fun onProgressChanged(b:SeekBar,p:Int,u:Boolean)=updateScale(p)
                 })
             }
-            box.add(bar,h=44,top=3)
+            box.add(bar,h=48,top=3)
             box.add(row().apply{add(label("0.30×",12,Ink.dim),WRAP);space();add(label("1.20×",12,Ink.dim),WRAP)})
-            text("镜头目标限幅为水平 ±30°、俯仰 ±17°。",Ink.mid,13)
+            box.add(preview, top = 8)
+            text(words.angleLimits,Ink.mid,13)
             fun option(title:String,initial:Boolean)=Switch(this@MainActivity).apply{
                 text=title;textSize=15f;setTextColor(Ink.paper)
-                isChecked=initial;minHeight=dp(46)
+                isChecked=initial;minHeight=dp(48)
                 box.add(this,top=4)
             }
-            val h=option("水平反向",s.reverseYaw)
-            val v=option("俯仰反向",s.reversePitch)
-            val bg=option("允许后台跟随",s.background)
-            text("开启后可以切换应用。锁屏仍会停止跟随，通知栏可随时停止。",Ink.mid,13)
-            button("保存设置"){
+            val h=option(words.invertPan,reversePan)
+            val v=option(words.invertTilt,reverseTilt)
+            val bg=option(words.backgroundOption,backgroundAllowed)
+            text(words.backgroundHint,Ink.mid,13)
+            fun gain() = .3 + bar.progress * .05
+            if (s.canChangeLanguage) language.click(Ink.high, 12) {
+                if (s.changeLanguage(!words.english)) {
+                    close()
+                    makeHome()
+                    // Keep the unfinished edits without silently committing them.
+                    settings(mode, gain(), h.isChecked, v.isChecked, bg.isChecked)
+                } else toast(words.languageHint)
+            }
+            reset.click(0, 12) {
+                mode = Response.NORMAL
+                bar.progress = 9
+                h.isChecked = false
+                v.isChecked = false
+                bg.isChecked = false
+                paint()
+                toast(words.defaultHint)
+            }
+            pinButton(words.save) {
                 close()
-                val save:()->Unit={s.configure(.3+bar.progress*.05,mode,h.isChecked,v.isChecked,bg.isChecked);update(true)}
-                if(bg.isChecked && Build.VERSION.SDK_INT>=33)permit(listOf(POST_NOTIFICATIONS),save) else save()
+                fun save() {
+                    val allowed = bg.isChecked &&
+                        getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+                    s.configure(gain(), mode, h.isChecked, v.isChecked, allowed)
+                    if (bg.isChecked && !allowed) toast(words.notificationsOff)
+                    update(true)
+                }
+                if (bg.isChecked && Build.VERSION.SDK_INT >= 33) {
+                    permit(listOf(POST_NOTIFICATIONS), onDenied = ::save, then = ::save)
+                } else save()
             }
         }
         d.show()
     }
     private fun checkIntro():Unit=with(view){
-        if(!s.canCheck){toast("请先保持耳机角度连续");return@with}
-        sheet("校准方向").apply{
-            text("约 15 秒。每次转动约 15°，停住，等下一条提示。每次回正都看同一点。")
-            text("校准期间相机不会转动。结果只在本次连续连接中有效。",Ink.dim,14)
-            button("开始校准"){
+        if(!s.canCheck){toast(words.waitForStream);return@with}
+        sheet(words.calibrate).apply{
+            text(words.cueInstructions)
+            text(words.cueCaution,Ink.dim,14)
+            button(words.beginCalibration){
                 close()
                 handler.post{guideCheck()}
             }
         }.show()
     }
     private fun guideCheck():Unit=with(view){
-        val check=s.beginCheck()?:run{toast("请先稳定输入");return@with}
-        val d=sheet("方向校准")
+        val check=s.beginCheck()?:run{toast(words.stableFirst);return@with}
+        val d=sheet(words.cueTitle)
         val arrows=listOf(Mark.CENTER,Mark.RIGHT,Mark.LEFT,Mark.CENTER,Mark.UP,Mark.DOWN,Mark.CENTER)
+        // During a timed cue the wearer cannot scroll to find the next instruction.
+        val horizontal = resources.configuration.screenHeightDp < 500 && width >= 520
         val number=label("",14,Ink.mid,true).apply{gravity=Gravity.CENTER}
-        val title=label("",28,Ink.paper,true).apply{gravity=Gravity.CENTER}
-        val action=label("",16,Ink.mid,true).apply{gravity=Gravity.CENTER}
+        val title=label("",if(horizontal) 22 else 28,Ink.paper,true).apply{
+            gravity=Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val action=label("",if(horizontal) 14 else 16,Ink.mid,true).apply{gravity=Gravity.CENTER}
         val level=ProgressBar(this@MainActivity,null,android.R.attr.progressBarStyleHorizontal).apply{
             isIndeterminate=false;max=1000
         }
         val icon=FrameLayout(this@MainActivity).apply{background=shape(Ink.leaf,50)}
         with(d.box){
-            add(number,top=10)
-            add(row().apply{gravity=Gravity.CENTER;add(icon,96,96)},top=19)
-            add(title,top=18)
-            add(action,top=8)
-            add(level,h=14,top=25,bottom=14)
+            if (horizontal) {
+                add(row().apply {
+                    add(icon, 76, 76, left = 10, right = 12)
+                    add(column().apply {
+                        add(number)
+                        add(title, top = 5)
+                        add(action, top = 5)
+                    }, 0, WRAP, 1f)
+                }, top = 6)
+                add(level, h = 14, top = 12, bottom = 4)
+            } else {
+                add(number,top=10)
+                add(row().apply{gravity=Gravity.CENTER;add(icon,96,96)},top=19)
+                add(title,top=18)
+                add(action,top=8)
+                add(level,h=14,top=25,bottom=14)
+            }
         }
         var previous=-1
         var finished=false
@@ -597,23 +743,26 @@ class MainActivity:Activity(){
                 val i=check.cue(now)
                 if(!check.interrupted && i in arrows.indices && s.stream.testing){
                     if(i!=previous){
-                        number.text=getString(R.string.cue_progress,i+1,arrows.size)
+                        number.text=words.progress(i+1,arrows.size)
                         title.text=X3Check.prompts[i]
                         icon.removeAllViews()
-                        icon.addView(glyph(arrows[i],Ink.green),FrameLayout.LayoutParams(dp(56),dp(56),Gravity.CENTER))
+                        val side = dp(if (horizontal) 44 else 56)
+                        icon.addView(glyph(arrows[i],Ink.green),FrameLayout.LayoutParams(side,side,Gravity.CENTER))
                         previous=i
                     }
                     val dt=(now-check.start)%X3Check.STEP
                     level.progress=(dt*1000/X3Check.STEP).toInt()
                     val hold=dt>=X3Check.STEP-X3Check.HOLD
-                    action.set(if(hold)"停稳，保持这个方向" else if(arrows[i]==Mark.CENTER)"看正前方的固定点" else "轻转约 15°，然后停住")
+                    action.set(if(hold)words.holdCue else if(arrows[i]==Mark.CENTER)words.centerCue else words.moveCue)
                     action.setTextColor(if(hold)Ink.green else Ink.mid)
                     handler.postDelayed(this,45)
                     return
                 }
                 val result=s.finishCheck(check)
-                finished=true;d.close();update(true)
-                if(this@MainActivity.shown)finishSheet(result)
+                finished = true
+                update(true)
+                // Keep the existing window and input stream while replacing the cues.
+                if (this@MainActivity.shown) finishSheet(result, d) else d.close()
             }
         }
         d.end={
@@ -624,18 +773,37 @@ class MainActivity:Activity(){
         d.show(true)
         handler.post(tick)
     }
-    private fun finishSheet(result:X3Check.Result):Unit=with(view){
-        sheet(result.title).apply{
-            text(result.details,Ink.paper,16)
-            if(result.ok)text("已按这次的方向校准。相机不会自动启动。",Ink.green,14)
-            button(if(result.ok)"回到预览" else "重新校准"){
-                close()
-                if(!result.ok)handler.post{checkIntro()}
+    private fun finishSheet(result: X3Check.Result, current: Surface.Sheet? = null) = with(view) {
+        val page = current ?: sheet(result.title)
+        page.replacePage(result.title)
+        val lowHeight = resources.configuration.screenHeightDp < 500
+        page.text(result.details, Ink.paper, if (lowHeight) 14 else 16)
+        if (result.ok && !lowHeight) page.text(words.calibrationNext, Ink.green, 14)
+        page.pinButton(if (result.ok) words.backToPreview else words.recalibrate) {
+            page.close()
+            if (!result.ok) handler.post { checkIntro() }
+        }
+        if (current == null) page.show()
+        if (result.ok) {
+            // A once-valid result must not outlive the stream it was measured on.
+            val watch = object : Runnable {
+                override fun run() {
+                    if (!page.dialog.isShowing) return
+                    if (s.stream.calibrated && s.stream.calibration === result) {
+                        handler.postDelayed(this, 160)
+                        return
+                    }
+                    page.replacePage(words.retryCalibration)
+                    page.text(words.calibrationLost, Ink.orange, 15)
+                    page.pinButton(words.backToPreview) { page.close(); update(true) }
+                }
             }
-        }.show()
+            page.end = { handler.removeCallbacks(watch); update(true) }
+            handler.post(watch)
+        }
     }
     private fun cameraMenu():Unit=with(view){
-        if(s.busy || s.setupBusy){toast("当前操作结束后再连接相机");return@with}
+        if(s.busy || s.setupBusy){toast(words.connectAfter);return@with}
         if(!s.hasCamera){
             val names=mutableListOf<String>()
             if(Build.VERSION.SDK_INT>=31)names.addAll(listOf(BLUETOOTH_CONNECT,BLUETOOTH_SCAN))
@@ -650,13 +818,13 @@ class MainActivity:Activity(){
         with(d){
             box.add(info,top=10)
             box.add(stats,top=12)
-            button("断开相机",false){close();s.disconnect();update(true)}
+            button(words.disconnectCamera,false){close();s.disconnect();update(true)}
         }
         val tick=object:Runnable{
             override fun run(){
                 if(!d.dialog.isShowing)return
                 info.set(s.pocketText)
-                stats.set(s.report?.summary()?:"等待反馈")
+                stats.set(s.report?.summary()?:words.waitingFeedback)
                 handler.postDelayed(this,500)
             }
         }
@@ -666,29 +834,29 @@ class MainActivity:Activity(){
     }
     private fun scan():Unit=with(view){
         if(!this@MainActivity.shown || s.busy || s.setupBusy)return@with
-        val d=sheet("连接 Pocket 3")
-        val tip=label("正在搜索附近的 Pocket 3…",15,Ink.paper,true)
+        val d=sheet(words.connectPocket)
+        val tip=label(words.scanning,15,Ink.paper,true)
         val options=column()
-        d.text("打开相机，选择跟随模式。配对时请留意相机屏幕。")
+        d.text(words.cameraInstructions)
         d.box.add(tip,top=17)
         d.box.add(options,top=5)
-        val again=action("重新搜索",false){d.close();handler.post{scan()}}.apply{visibility=View.GONE}
+        val again=action(words.scanAgain,false){d.close();handler.post{scan()}}.apply{visibility=View.GONE}
         d.box.add(again,top=8)
         s.report?.let { report ->
-            d.button("查看上次连接记录",false){
+            d.button(words.viewConnection,false){
                 d.close()
-                sheet("上次相机连接").apply{text(report.summary());button("完成"){close()}}.show()
+                sheet(words.connectionHistory).apply{text(report.summary());button(words.done){close()}}.show()
             }
         }
         val search=CameraPicker(applicationContext,{device->
             if(d.dialog.isShowing){
-                tip.set("选择相机")
-                topButton(options,device.display,"尾号 ${device.key.takeLast(5).replace(":","")}    ${device.rssi} dBm",Mark.POCKET){
+                tip.set(words.selectCamera)
+                topButton(options,device.display,"${words.idSuffix}${device.key.takeLast(5).replace(":","")}    ${device.rssi} dBm",Mark.POCKET){
                     d.close()
-                    sheet("连接这台相机？").apply{
+                    sheet(words.confirmCameraTitle).apply{
                         text(device.display,Ink.green)
-                        text("按相机提示确认配对，随后允许加入相机 Wi-Fi。连接后只接收角度，需手动开始跟随。")
-                        button("连接"){close();s.connect(device);update(true)}
+                        text(words.confirmCameraBody)
+                        button(words.connect){close();s.connect(device);update(true)}
                     }.show()
                 }
             }
@@ -698,13 +866,41 @@ class MainActivity:Activity(){
         picker=search;search.start()
     }
     private fun startPrompt():Unit=with(view){
-        if(!s.canStart){toast("正视前方，等待角度和相机反馈稳定");return@with}
-        sheet("开始跟随").apply{
-            text("保持正视。开始时会把当前头部方向和镜头位置作为中心。确认云台周围留有转动空间。")
-            text(if(s.background)"切到后台后继续跟随，可从通知栏停止。锁屏即停。"
-                else "仅在前台跟随，切换应用或锁屏即停。",Ink.green,14)
-            if(s.reversePitch || s.reverseYaw)text("已启用方向反转，请先小幅试转。",Ink.orange,14)
-            button("确认开始"){close();s.begin();haptics;update(true)}
-        }.show()
+        if(!s.canStart){toast(words.waitForCamera);return@with}
+        sheet(words.startTracking).apply{
+            text(words.confirmStartBody)
+            text(if(s.background)words.backgroundStart
+                else words.foregroundStart,Ink.green,14)
+            if(s.reversePitch || s.reverseYaw)text(words.invertedNotice,Ink.orange,14)
+            // Recheck on tap, before dismissing this window can block rendering.
+            val confirm = action(words.confirmStart) {
+                if (s.canStart) {
+                    s.begin()
+                    close()
+                    haptics
+                    update(true)
+                } else toast(words.waitForCamera)
+            }
+            box.add(confirm, top = 12)
+            val monitor = object : Runnable {
+                override fun run() {
+                    if (!dialog.isShowing) return
+                    if (!s.stream.calibrated || !s.hasCamera || s.setup.needsCheck) {
+                        close()
+                        update(true)
+                        toast(words.recheckBeforeStart)
+                        return
+                    }
+                    val ready = s.canStart
+                    confirm.isEnabled = ready
+                    confirm.alpha = if (ready) 1f else .68f
+                    confirm.set(if (ready) words.confirmStart else words.faceForward)
+                    handler.postDelayed(this, 120)
+                }
+            }
+            end = { handler.removeCallbacks(monitor) }
+            show()
+            handler.post(monitor)
+        }
     }
 }

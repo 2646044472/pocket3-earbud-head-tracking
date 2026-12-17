@@ -18,7 +18,7 @@ final class HidGate implements AutoCloseable,BluetoothProfile.ServiceListener{
     boolean prepare()throws Exception{
         if(c.checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED")!=0||!a.getProfileProxy(c,this,4)
                 ||!ready.await(2500,TimeUnit.MILLISECONDS)||hid==null){
-            Pilot.trace("系统未提供 HID 主机状态，本轮不切换通话");return false;
+            Pilot.trace("HID host status unavailable. Leaving the call connection unchanged.");return false;
         }
         Object p=hid.getClass().getMethod("getConnectionPolicy",BluetoothDevice.class).invoke(hid,d);
         boolean allowed=Integer.valueOf(100).equals(p), available=free();

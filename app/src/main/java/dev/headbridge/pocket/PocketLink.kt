@@ -59,20 +59,20 @@ internal class PocketLink(
     private fun later(ms: Long=0, block:()->Unit) {
         ui.postDelayed({
             if (!closed) {
-                try { block() } catch (_:Exception) { fail("连接失败，请检查蓝牙和 Wi-Fi 权限") }
+                try { block() } catch (_:Exception) { fail(words.connectFailed) }
             }
         },ms)
     }
     fun start(device:BluetoothDevice) {
-        status("正在连接 Pocket 3 蓝牙")
+        status(words.pairingStart)
         later {
             bt=GattClient(context,this).also { it.connect(device) }
-            later(45000){ if (!paired) fail("配对超时，请检查相机上的确认提示") }
+            later(45000){ if (!paired) fail(words.pairingExpired) }
         }
     }
     override fun onReady(gatt:GattClient) = later {
         if (bt!==gatt || paired) return@later
-        status("等待相机配对")
+        status(words.waitingPair)
         gatt.writeCommand(OsmoCommands.sessionPing(OsmoCommands.SESSION_WAKE))
         for (ms in listOf(120L,2500L,5000L)) later(ms) {
             if (!paired && !awaiting && bt===gatt) gatt.writeCommand(OsmoCommands.setPairingPin("osmo",identifier=clientId))
@@ -95,13 +95,13 @@ internal class PocketLink(
         }
         if (m.cmdSet!=7) return
         if (m.cmdId in listOf(0x45,0x07,0x0e) && m.payload.firstOrNull()?.u()!=0) {
-            fail("相机未接受连接，请检查相机屏幕")
+            fail(words.pairDeclined)
             return
         }
         when(m.cmdId){
             0x45 -> when (m.payload.getOrNull(1)?.u()) {
                 1 -> approved()
-                2 -> {awaiting=true;status("请在 Pocket 3 屏幕确认配对")}
+                2 -> {awaiting=true;status(words.approvePair)}
             }
             0x46 -> approved()
             0x07, 0x0e -> {
@@ -113,7 +113,7 @@ internal class PocketLink(
                 if (m.cmdId==7) name=s else pass=s
                 if (name.isNotBlank() && pass.isNotBlank()) {
                     joining=true
-                    status("正在唤醒相机 Wi-Fi")
+                    status(words.wakeWifi)
                     later(3000) { join() }
                 }
             }
@@ -122,12 +122,12 @@ internal class PocketLink(
     private fun approved(){
         if (paired) return
         paired=true
-        status("配对完成，正在取得相机网络")
+        status(words.readingWifi)
         later(100){ bt?.writeCommand(OsmoCommands.session5310()) }
         later(900){ bt?.writeCommand(OsmoCommands.wifiQuery(7,id=0x8007)) }
         later(1400){ bt?.writeCommand(OsmoCommands.wifiQuery(14,id=0x800e)) }
         later(2000){ keepAlive() }
-        later(7900){ if (!joining) fail("相机未提供网络信息，请断开其他控制应用后重试") }
+        later(7900){ if (!joining) fail(words.missingWifi) }
     }
     private fun keepAlive(){
         val g=bt ?: return
@@ -143,7 +143,7 @@ internal class PocketLink(
         val cb=object: ConnectivityManager.NetworkCallback(){
             override fun onAvailable(network:Network)=later {
                 if (gimbal==null) {
-                    status("已连相机 Wi-Fi，正在握手")
+                    status(words.joiningCamera)
                     val link=cameraFactory(network,
                         {msg->later{status(msg)}},{msg->later{fail(msg)}},clientId)
                     gimbal=link
@@ -151,11 +151,11 @@ internal class PocketLink(
                     link.start()
                 }
             }
-            override fun onLost(network: Network) = later { fail("相机 Wi-Fi 已断开") }
-            override fun onUnavailable() = later { fail("未加入相机网络，请确认 Wi-Fi 提示") }
+            override fun onLost(network: Network) = later { fail(words.wifiLost) }
+            override fun onUnavailable() = later { fail(words.wifiUnavailable) }
         }
         request=cb
-        status("请在系统提示中加入相机 Wi-Fi")
+        status(words.joinWifi)
         cm.requestNetwork(req,cb,45_000)
     }
     private fun fail(why:String){

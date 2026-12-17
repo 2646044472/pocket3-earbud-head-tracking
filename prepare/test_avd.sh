@@ -4,7 +4,7 @@
 set -eu -o pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in emulator-[0-9]*) ;; *) echo "Pass an explicit emulator serial";exit 2;; esac
-case "${2:-loss}" in loss|camera|background|notify|lock|managed|stop|cancel|stall|reader) scenario=${2:-loss};; *) exit 2;; esac
+case "${2:-loss}" in loss|camera|background|notify|lock|managed|stop|cancel|stall|reader|backlog|startloss|layout|calcut) scenario=${2:-loss};; *) exit 2;; esac
 serial=$1
 function device() { adb -s "$serial" "$@"; }
 [ "$(device shell getprop ro.kernel.qemu)" = 1 ]

@@ -28,7 +28,7 @@ open class X3InputService:Service() {
            m.sendingUid==android.os.Process.myUid() && m.replyTo!=null){
             receiver=m.replyTo
             try { input=openInput() }
-            catch(_:Exception){reportState("耳机输入暂时不可用，请重试",null,true)}
+            catch(_:Exception){reportState(words.motionUnavailable,null,true)}
         }
         true
     })
@@ -61,6 +61,7 @@ open class X3InputService:Service() {
         return source
     }
     override fun onBind(intent:Intent):IBinder{
+        chooseEnglish(intent.getBooleanExtra("english", words.english))
         check(Application.getProcessName()==packageName+":x3input")
         generation++
         listening=true
@@ -114,26 +115,26 @@ internal class X3Reader(
         true
     }
     private val inbox=Messenger(handler)
-    private val deadline=Runnable { fail("耳机读取未响应，请重试") }
+    private val deadline=Runnable { fail(words.motionTimedOut) }
     private val binding=object:ServiceConnection{
         override fun onServiceConnected(name:ComponentName,binder:IBinder){
             if(closed || connected)return
-            if(name.packageName!=context.packageName){fail("耳机读取未启动");return}
+            if(name.packageName!=context.packageName){fail(words.inputNotStarted);return}
             connected=true
             val request=Message.obtain(null,SUBSCRIBE).apply{replyTo=inbox}
             try{Messenger(binder).send(request)}
-            catch(_:RemoteException){fail("耳机读取已退出，请重试")}
+            catch(_:RemoteException){fail(words.inputClosed)}
         }
-        override fun onServiceDisconnected(name:ComponentName){fail("耳机读取中断，请重新连接")}
-        override fun onBindingDied(name:ComponentName){fail("耳机读取中断，请重新连接")}
-        override fun onNullBinding(name:ComponentName){fail("无法连接耳机读取服务")}
+        override fun onServiceDisconnected(name:ComponentName){fail(words.inputLost)}
+        override fun onBindingDied(name:ComponentName){fail(words.inputLost)}
+        override fun onNullBinding(name:ComponentName){fail(words.motionServiceUnavailable)}
     }
     private fun receive(m:Message){
         when(m.what){
             STATE,INTERRUPTED->{
                 receivedStatus=true
                 handler.removeCallbacks(deadline)
-                val message=m.data.getString("state")?:"请检查耳机连接"
+                val message=m.data.getString("state")?:words.checkEarbuds
                 val next=m.arg1.takeIf{it>=0}
                 val switched=endpoint!=null && next!=endpoint
                 endpoint=next
@@ -146,7 +147,7 @@ internal class X3Reader(
                 val stamp=m.data.getLong("stamp")
                 val age=SystemClock.elapsedRealtimeNanos()-stamp
                 if(stamp<startedAt || stamp<=previousStamp || age < -20*MS){
-                    if(m.arg1==1)broken("角度已重置，请重新校准")
+                    if(m.arg1==1)broken(words.resetMotion)
                     return
                 }
                 previousStamp=stamp
@@ -157,10 +158,10 @@ internal class X3Reader(
     fun start(service:Class<out X3InputService> = X3InputService::class.java){
         check(!closed && !bound)
         startedAt=SystemClock.elapsedRealtimeNanos()
-        bound=context.bindService(Intent(context,service),binding,Context.BIND_AUTO_CREATE)
+        bound=context.bindService(Intent(context,service).putExtra("english",words.english),binding,Context.BIND_AUTO_CREATE)
         if(!bound){
             runCatching{context.unbindService(binding)}
-            fail("无法启动耳机读取，请重试")
+            fail(words.inputStartFailed)
         }else handler.postDelayed(deadline,6200)
     }
     private fun fail(why:String){

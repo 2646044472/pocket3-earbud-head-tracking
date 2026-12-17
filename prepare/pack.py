@@ -7,6 +7,12 @@ import zipfile
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
+parser.add_argument(
+    "--language",
+    choices=("en", "zh"),
+    default="en",
+    help="desktop language, overridable via SUIWANG_LANG",
+)
 parser.add_argument("apk", type=Path, help="signed release APK")
 parser.add_argument("helper", type=Path, help="output of prepare/build.sh")
 parser.add_argument("output", type=Path)
@@ -45,6 +51,7 @@ with zipfile.ZipFile(content, "w") as z:
             compresslevel=9,
         )
 
+    add("suiwang_config.py", f'DEFAULT_LANGUAGE = "{args.language}"\n'.encode("ascii"))
     for name in ("__main__.py", "bridge.py", "messages.py", "window.py"):
         add(name, (source / name).read_bytes().replace(b"\r\n", b"\n"))
     for name, data in bundle.items():

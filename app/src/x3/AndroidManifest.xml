@@ -16,7 +16,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true"/>
-    <application android:name=".SuiWangApp" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/no_backup" android:label="随望" android:theme="@style/AppTheme" android:icon="@drawable/ic_mark" android:supportsRtl="true">
+    <application android:name=".SuiWangApp" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/no_backup" android:label="@string/app_name" android:theme="@style/AppTheme" android:icon="@drawable/ic_mark" android:supportsRtl="true">
         <!-- Own process, same UID. Starts only on demand after X3 reconnects. -->
         <service android:name=".X3InputService" android:exported="false"
             android:process=":x3input" android:stopWithTask="true"/>

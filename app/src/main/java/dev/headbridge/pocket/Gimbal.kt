@@ -48,21 +48,21 @@ internal class Telemetry {
         // Pocket 3 community captures. The first two bytes hold native joint pitch,
         // which can wrap around 180 near level. Offset 20 is the display tilt
         // (positive down). Follower converts it to a relative up-positive value.
-        if(payload.size !in 49..50)return reject("云台反馈长度未识别")
-        if(previousSize!=0 && previousSize!=payload.size)return reject("云台反馈格式已变化")
+        if(payload.size !in 49..50)return reject(words.wrongSize)
+        if(previousSize!=0 && previousSize!=payload.size)return reject(words.formatChanged)
         // Conservative admission only. 0x40 is ambiguous across projects, not a
         // portable FPV label. Compact layout mode bits are not fully documented.
-        if(payload[6].u() ushr 6 != 2)return reject("未确认云台模式，请在相机上选择跟随")
+        if(payload[6].u() ushr 6 != 2)return reject(words.modeUnknown)
         fun deg(p:Int) = payload.u16(p).toShort().toInt()/10.0
         val pitch=deg(20)
         val yaw=deg(4)
-        if (abs(pitch)>180.0 || abs(yaw)>180.0)return reject("云台角度无效")
+        if (abs(pitch)>180.0 || abs(yaw)>180.0)return reject(words.invalidAngle)
         val prev=latest
-        if(prev!=null && stamp<prev.time)return reject("云台反馈时序异常")
+        if(prev!=null && stamp<prev.time)return reject(words.feedbackTiming)
         val continuous = if (prev==null) yaw else prev.yaw+wrap(yaw-prev.yaw)
         // A candidate status bit only. Never rely on it for mechanical limits.
         val jam = payload[10].u() and 64 != 0
-        issue=if(jam)"云台状态警告" else null
+        issue=if(jam)words.warning else null
         previousSize=payload.size
         consecutive=when {
             jam -> 0
@@ -177,7 +177,7 @@ internal class Gimbal(
         beat=System.nanoTime()
         // Do not mark samples from the buffered registration burst as fresh.
         ready=true
-        onState("链路已连，等待云台角度")
+        onState(words.waitTelemetry)
     }
     private fun process(datagrams: List<ByteArray>,now: Long) {
         for (d in datagrams) {
@@ -209,10 +209,10 @@ internal class Gimbal(
         if(stick!=Stick.ZERO)stats.velocity()
     }
     private fun runSession() {
-        var failure="云台链路未建立，请检查相机连接"
+        var failure=words.noLink
         try {
             bootstrap()
-            failure="云台已断开，请重新连接"
+            failure=words.gimbalLost
             var ackAt=0L
             var pulseAt=beat+700*MS
             var presenceAt=beat+900*MS
@@ -228,7 +228,7 @@ internal class Gimbal(
                 }
                 if (now-beat>4000*MS) break
                 if (now-(pose?.time?:joined)>7_000*MS) {
-                    failure="未收到有效云台角度，已断开"
+                    failure=words.invalidPose
                     break
                 }
                 if (now>=pulseAt) {

@@ -33,7 +33,7 @@ internal class CameraPicker(
             onFound(DeviceChoice(key,clean?.ifBlank{null}?:"Osmo Pocket 3",result.rssi,result.device))
         }
         override fun onScanFailed(errorCode:Int){
-            if(!closed){close();onEnd("未能搜索，请检查蓝牙是否开启")}
+            if(!closed){close();onEnd(words.scanFailed)}
         }
     }
     fun start(){
@@ -44,10 +44,10 @@ internal class CameraPicker(
             ui.postDelayed({
                 if(!closed){
                     close()
-                    onEnd(if(seen.isEmpty())"没有发现 Pocket 3。请靠近已开机的相机，断开其他控制应用后重试。" else "搜索结束，点选你的相机。")
+                    onEnd(if(seen.isEmpty())words.noCamera else words.scanFinished)
                 }
             },12000)
-        }catch(_:Exception){close();onEnd("请打开蓝牙并允许附近设备权限")}
+        }catch(_:Exception){close();onEnd(words.enableBluetooth)}
     }
     override fun close(){
         closed=true

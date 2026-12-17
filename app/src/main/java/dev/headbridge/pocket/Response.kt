@@ -5,11 +5,17 @@ import kotlin.math.exp
 
 /** Smaller movements use a longer time constant. Each axis adapts separately.
  * This runs in elapsed time, not frames, and never extrapolates on dropouts. */
-internal enum class Response(val caption:String,val near:Double,val far:Double,
+internal enum class Response(val near:Double,val far:Double,
                              val engage:Double,val coast:Double,val cap:Int,val slew:Int,val width:Double){
-    CINEMA("柔和",.188,.087,1.42,1.01,116,880,3.40),
-    NORMAL("自然",.124,.050,1.20,.86,144,1180,2.70),
-    DIRECT("灵敏",.102,.042,1.12,.80,150,1350,2.25)
+    CINEMA(.188,.087,1.42,1.01,116,880,3.40),
+    NORMAL(.124,.050,1.20,.86,144,1180,2.70),
+    DIRECT(.102,.042,1.12,.80,150,1350,2.25);
+
+    val caption: String get() = when (this) {
+        CINEMA -> words.smooth
+        NORMAL -> words.natural
+        DIRECT -> words.quick
+    }
 }
 internal class TargetFilter {
     var value=Angles(0.0,0.0)

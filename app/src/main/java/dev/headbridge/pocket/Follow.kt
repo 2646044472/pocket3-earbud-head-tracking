@@ -26,7 +26,7 @@ internal class Follower {
     private val pitchWatch = Watch()
     private val horizontal=Approach()
     private val vertical=Approach()
-    var state = "待机"
+    var state = words.idle
         private set
     var target = Angles(0.0,0.0)
         private set
@@ -34,7 +34,7 @@ internal class Follower {
 
     private var yawOnly=false
     fun arm(camera: CameraPose, now: Long, horizontalOnly:Boolean=false,mode:Response=Response.NORMAL): Boolean {
-        if (!camera.valid(now)) { stop("等待云台角度"); return false }
+        if (!camera.valid(now)) { stop(words.waitingGimbal); return false }
         zero = camera
         yawOnly=horizontalOnly
         response=mode
@@ -45,28 +45,28 @@ internal class Follower {
         lastCommand=Stick.ZERO
         yawWatch.reset(); pitchWatch.reset()
         horizontal.reset(); vertical.reset()
-        state="跟随中"
+        state=words.tracking
         return true
     }
-    fun stop(why: String="已停止"): Stick {
+    fun stop(why: String=words.stopped): Stick {
         state=why; zero=null; lastCommand=Stick.ZERO
         return Stick.ZERO
     }
 
     fun tick(head: Angles?, headAt: Long, cam: CameraPose?, now: Long, gain: Double): Stick {
         val origin=zero ?: return Stick.ZERO
-        if (now-lastTick !in 0..LEASE) return stop("刷新中断，已停止")
-        if (head==null || now-headAt !in 0..HEAD_TTL) return stop("头姿中断，已停止")
-        if (cam==null || !cam.valid(now)) return stop(if (cam?.jam==true) "云台遇阻，已停止" else "云台反馈中断，已停止")
+        if (now-lastTick !in 0..LEASE) return stop(words.controlStalled)
+        if (head==null || now-headAt !in 0..HEAD_TTL) return stop(words.motionLost)
+        if (cam==null || !cam.valid(now)) return stop(if (cam?.jam==true) words.blocked else words.feedbackLost)
         if (gain !in 0.3..1.2 || !head.right.isFinite() || !head.up.isFinite() ||
-            abs(head.right)>85 || abs(head.up)>65) return stop("角度超出范围，已停止")
+            abs(head.right)>85 || abs(head.up)>65) return stop(words.outsideRange)
         val yr = cam.yaw-origin.yaw
         val pu = wrap(origin.pitch-cam.pitch)
-        if (abs(yr)>36.0 || abs(pu)>23.0) return stop("云台超出跟随范围")
+        if (abs(yr)>36.0 || abs(pu)>23.0) return stop(words.outsideLimits)
         val last = lastCam!!
         val elapsed=cam.time-last.time
         if (elapsed<0 || abs(cam.yaw-last.yaw)>3.0+elapsed*0.00000028 ||
-            abs(wrap(cam.pitch-last.pitch))>3.0+elapsed*0.00000028) return stop("云台角度跳变，已停止")
+            abs(wrap(cam.pitch-last.pitch))>3.0+elapsed*0.00000028) return stop(words.angleJump)
         horizontal.measure(cam.yaw-last.yaw,elapsed)
         vertical.measure(wrap(last.pitch-cam.pitch),elapsed)
         lastCam=cam
@@ -80,7 +80,7 @@ internal class Follower {
         // starting and stopping the gimbal. A sign reversal always brakes first.
         fun needs(error:Double,old:Int)=abs(error)>(if(old==1024)response.engage else response.coast)
         if (!yawWatch.ok(yawError,yr,now,needs(yawError,lastCommand.yaw)) ||
-            (!yawOnly && !pitchWatch.ok(upError,pu,now,needs(upError,lastCommand.pitch)))) return stop("云台未按预期转动，已停止")
+            (!yawOnly && !pitchWatch.ok(upError,pu,now,needs(upError,lastCommand.pitch)))) return stop(words.movementUnexpected)
         val maxChange = (dt*response.slew).roundToInt().coerceIn(1,80)
         fun axis(error: Double, old: Int, cap: Int): Int {
             if (!needs(error,old)) return 1024

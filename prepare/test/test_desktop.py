@@ -14,7 +14,28 @@ from unittest.mock import patch
 TOOL = Path(__file__).resolve().parents[1] / "desktop"
 sys.path.insert(0, str(TOOL))
 import bridge
+from messages import CHINESE, decode
+
+
+class TranslationTest(unittest.TestCase):
+    def test_localized_messages_keep_the_protocol_allowlist(self):
+        code = """
 from messages import decode
+assert decode("EAR 1 1 0 2 0 8 extra") is None
+assert "DEVICE-ID" not in decode("WHY DEVICE-ID")
+print(decode("EAR 1 1 0 2 0 8"))
+print(decode("MEDIA 1 0 1 1 1"))
+"""
+        for language, phrase in (("zh", "头部跟踪"), ("en", "head tracking")):
+            with self.subTest(language=language):
+                text = subprocess.check_output(
+                    [sys.executable, "-B", "-c", code],
+                    cwd=TOOL,
+                    env={**os.environ, "SUIWANG_LANG": language},
+                    text=True,
+                )
+                self.assertIn(phrase, text)
+                self.assertIn("LHDC", text)
 
 
 class AndroidToolsTest(unittest.TestCase):
@@ -326,7 +347,9 @@ esac""",
             with patch.object(self.usb, "result", return_value=(rows, True)):
                 self.assertEqual(self.usb.wait("start20"), 3)
                 self.assertEqual(self.usb.wait("end"), 0)
-                self.assertNotIn("拔线", "".join(self.usb.output))
+                self.assertNotIn(
+                    "拔线" if CHINESE else "unplug", "".join(self.usb.output)
+                )
 
     def test_current_angles_required(self):
         for active in (True, False):
@@ -350,12 +373,17 @@ esac""",
                 patch.object(bridge.time, "sleep"),
             ):
                 self.assertEqual(self.usb.wait("start10"), 0 if active else 2)
-                self.assertEqual("拔线" in "".join(self.usb.output), active)
+                self.assertEqual(
+                    ("拔线" if CHINESE else "unplug") in "".join(self.usb.output),
+                    active,
+                )
 
     def test_messages(self):
         self.assertIsNone(decode("device unrelated"))
         self.assertIsNone(decode("EAR 1 1 0 2 0 8 extra"))
-        self.assertIn("头部跟踪", decode("EAR 1 1 0 2 0 8"))
+        self.assertIn(
+            "头部跟踪" if CHINESE else "head tracking", decode("EAR 1 1 0 2 0 8")
+        )
         self.assertIn("LHDC", decode("MEDIA 1 0 1 1 1"))
         self.assertNotIn("UNKNOWN_LABEL", decode("WHY UNKNOWN_LABEL"))
         sources = "".join(

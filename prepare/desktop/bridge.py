@@ -10,19 +10,34 @@ import tempfile
 import time
 from pathlib import Path
 
-from messages import PROBLEMS, decode
+from messages import PROBLEMS, decode, ui
 
 PKG = "dev.headbridge.pocket"
 PROVIDER = "content://" + PKG + ".preparation"
 ROOT = "/data/local/tmp/sw-x3-070"
 FILES = ("pilot.jar", "run.sh", "watch.sh")
 CLEAN = "pilot.jar run.sh watch.sh result stop pid opened request close watching closed refused done"
-PHONE = "适配的准备流程需要小米 15 Pro、Android API 37 和主用户（用户 0）"
-USB = "未找到唯一已授权的 USB 手机。请接好数据线，解锁并确认 USB 调试授权"
-PENDING = "上次会话没有确认恢复。请先选「核对与恢复」"
-OCCUPIED = "上次准备仍在运行。可以看当前状态，或选「结束并恢复」"
-BUSY = "准备工具正在启动，请稍后再试"
-BLOCKED = "临时工作目录状态不明，已保留原内容"
+PHONE = ui(
+    "Setup requires a Xiaomi 15 Pro on Android API 37 with the primary user (user 0).",
+    "适配的准备流程需要小米 15 Pro、Android API 37 和主用户（用户 0）",
+)
+USB = ui(
+    "Connect one phone via USB, unlock it and authorize USB debugging.",
+    "未找到唯一已授权的 USB 手机。请接好数据线，解锁并确认 USB 调试授权",
+)
+PENDING = ui(
+    "Restoration was not confirmed last time. Choose Check & restore first.",
+    "上次会话没有确认恢复。请先选「核对与恢复」",
+)
+OCCUPIED = ui(
+    "A session is already running. Choose Status or End & restore.",
+    "上次准备仍在运行。可以看当前状态，或选「结束并恢复」",
+)
+BUSY = ui("Setup is starting. Try again shortly.", "准备工具正在启动，请稍后再试")
+BLOCKED = ui(
+    "Unknown files in the temporary directory. They have been left untouched.",
+    "临时工作目录状态不明，已保留原内容",
+)
 # A marker, an exclusive staging lock, and an active directory prevent a stale
 # USB client from replacing or ending a later session. Previous private data
 # is never traversed, and external files are never removed recursively.
@@ -91,7 +106,12 @@ class Usb:
         self.message = message
         path = find_adb()
         if not path:
-            raise Problem("请先安装 Android 平台工具，把 adb 放进 PATH")
+            raise Problem(
+                ui(
+                    "Install Android SDK Platform-Tools and add adb to PATH.",
+                    "请先安装 Android 平台工具，把 adb 放进 PATH",
+                )
+            )
         self.prefix = [path, "-d"]
         self.checked = False
 
@@ -106,7 +126,10 @@ class Usb:
             )
         except (OSError, subprocess.TimeoutExpired):
             raise Problem(
-                "ADB 未及时应答。若已经开始准备，手机会继续计时，接回后可查状态"
+                ui(
+                    "ADB timed out. If the session started, its timer continues on the phone. Reconnect to check its status.",
+                    "ADB 未及时应答。若已经开始准备，手机会继续计时，接回后可查状态",
+                )
             ) from None
         if p.returncode and not accept:
             raise Problem(USB)
@@ -140,7 +163,12 @@ class Usb:
         row = self.shell(f"content call --uri {PROVIDER} --method status")
         m = re.fullmatch(r"Result: Bundle\[\{x3=([a-z]{1,16})\}\]", row)
         if not m:
-            raise Problem("没有收到随望的状态回执，请检查是否装了本工具所带的版本")
+            raise Problem(
+                ui(
+                    "SuiWang did not reply. Check that the bundled version is installed.",
+                    "没有收到随望的状态回执，请检查是否装了本工具所带的版本",
+                )
+            )
         return m[1]
 
     def apk_digest(self):
@@ -149,10 +177,17 @@ class Usb:
             return ""
         m = re.fullmatch(r"package:(/data/app/[a-zA-Z0-9_~.=/+-]+/base\.apk)", lines)
         if not m:
-            raise Problem("本机的随望安装路径不符合单一 APK 版本，未操作")
+            raise Problem(
+                ui(
+                    "Expected a single APK installation. No changes were made.",
+                    "本机的随望安装路径不符合单一 APK 版本，未操作",
+                )
+            )
         sha = self.shell("sha256sum " + shlex.quote(m[1])).split(" ", 1)[0]
         if not re.fullmatch(r"[a-f0-9]{64}", sha):
-            raise Problem("无法校验手机上的 APK")
+            raise Problem(
+                ui("Could not verify the installed APK.", "无法校验手机上的 APK")
+            )
         return sha
 
     def state(self):
@@ -173,20 +208,36 @@ class Usb:
     def install(self, apk):
         expected = digest(apk)
         if self.apk_digest() == expected:
-            self.message("已是随望 0.7.0，无需重复安装。")
+            self.message(
+                ui("SuiWang 0.7.1 is up to date.", "已是随望 0.7.1，无需重复安装。")
+            )
             return
         if self.state() not in {"absent", "finished", "partial"}:
-            raise Problem("安装前请结束当前会话并核对设置")
-        self.message("正在更新随望，请留意手机的安装确认。", flush=True)
+            raise Problem(
+                ui(
+                    "End the current session and verify settings before installing.",
+                    "安装前请结束当前会话并核对设置",
+                )
+            )
+        self.message(
+            ui(
+                "Updating SuiWang. Watch the phone for an installation prompt.",
+                "正在更新随望，请留意手机的安装确认。",
+            ),
+            flush=True,
+        )
         with tempfile.TemporaryDirectory(prefix="suiwang-") as tmp:
             file = Path(tmp) / "SuiWang.apk"
             file.write_bytes(apk)
             result = self.invoke("install", "-r", str(file), secs=125, accept=True)
         if "Success" not in result.splitlines() or self.apk_digest() != expected:
             raise Problem(
-                "更新未确认。请检查手机安装弹窗或同名应用签名，保留原应用和配对记录"
+                ui(
+                    "Update unconfirmed. Check the installation prompt and signing key. Keep the original app and Bluetooth pairing.",
+                    "更新未确认。请检查手机安装弹窗或同名应用签名，保留原应用和配对记录",
+                )
             )
-        self.message("安装包已在手机上核对。")
+        self.message(ui("Verified the APK on your phone.", "安装包已在手机上核对。"))
 
     def show(self, recover=False):
         self.shell(f"am start -W -n {PKG}/.MainActivity --ez setup true", secs=24)
@@ -206,10 +257,19 @@ class Usb:
             elif state in {"running", "busy", "ending"}:
                 raise Problem(OCCUPIED)
             elif state == "inuse":
-                raise Problem("请在随望中结束预览并断开相机，再回到首页准备")
+                raise Problem(
+                    ui(
+                        "End the preview and disconnect the camera in SuiWang, then return to the home screen.",
+                        "请在随望中结束预览并断开相机，再回到首页准备",
+                    )
+                )
             if not prompted:
                 self.message(
-                    "请解锁并保持随望在前台，按提示允许「附近设备」。", flush=True
+                    ui(
+                        "Unlock the phone, keep SuiWang visible and allow Nearby devices when prompted.",
+                        "请解锁并保持随望在前台，按提示允许「附近设备」。",
+                    ),
+                    flush=True,
                 )
                 prompted = True
             time.sleep(0.6)
@@ -220,7 +280,12 @@ class Usb:
             operation not in {"start10", "start20", "start60", "recover", "check"}
             or not self.checked
         ):
-            raise Problem("未选择有效操作或未核对手机")
+            raise Problem(
+                ui(
+                    "Invalid operation or unverified phone.",
+                    "未选择有效操作或未核对手机",
+                )
+            )
         state = self.state()
         if state in {"active", "starting"}:
             raise Problem(OCCUPIED)
@@ -276,7 +341,12 @@ while [ ! -e active ] && [ ! -f done ] && [ "$n" -lt 30 ];do n=$((n+1));sleep 0.
 [ -d active ] || [ -f done ] || exit 5
 echo launched""")
             if result != "launched":
-                raise Problem("未确认手机准备程序已启动")
+                raise Problem(
+                    ui(
+                        "Could not confirm that setup started on the phone.",
+                        "未确认手机准备程序已启动",
+                    )
+                )
         except (Problem, KeyboardInterrupt):
             # Drop only this staging reservation, never an active session.
             try:
@@ -300,15 +370,31 @@ if [ -f done ];then echo COMPLETE; fi""")
 
     def request_stop(self):
         if self.state() not in {"active", "starting"}:
-            raise Problem("当前没有运行中的准备程序。若状态待核对，请选「核对与恢复」")
+            raise Problem(
+                ui(
+                    "No setup is running. If settings are unconfirmed, choose Check & restore.",
+                    "当前没有运行中的准备程序。若状态待核对，请选「核对与恢复」",
+                )
+            )
         if (
             self.shell(
                 f"{ENTER} && [ -d active ] && [ ! -e done ] && [ ! -L stop ] && : > stop && echo sent"
             )
             != "sent"
         ):
-            raise Problem("未确认结束请求，请检查当前状态")
-        self.message("已请求结束，等手机核对恢复结果。", flush=True)
+            raise Problem(
+                ui(
+                    "Stop request unconfirmed. Check Status.",
+                    "未确认结束请求，请检查当前状态",
+                )
+            )
+        self.message(
+            ui(
+                "Stop requested. Waiting for the phone to verify restoration.",
+                "已请求结束，等手机核对恢复结果。",
+            ),
+            flush=True,
+        )
 
     def has_signal(self):
         if self.state() != "active":
@@ -350,39 +436,63 @@ if [ -f done ];then echo COMPLETE; fi""")
                 if last_error and last_error != "WHY CANCEL":
                     return 1
                 if operation.startswith("start"):
-                    self.message("本次准备已结束，当前没有启动跟随。")
+                    self.message(
+                        ui(
+                            "Setup has ended. Tracking is off.",
+                            "本次准备已结束，当前没有启动跟随。",
+                        )
+                    )
                     return 3
                 return 0
             if rows and rows[-1] == "READY" and operation.startswith("start"):
                 if self.has_signal():
                     self.message("· " + decode("READY"))
                     self.message(
-                        "结束时在手机上选「结束并恢复」。等回执出现再将耳机收盒。"
+                        ui(
+                            "When finished, tap End & restore on your phone. Wait for confirmation before closing the case.",
+                            "结束时在手机上选「结束并恢复」。等回执出现再将耳机收盒。",
+                        )
                     )
                     return 0
                 deadline = min(deadline, time.monotonic() + 22)
             time.sleep(0.65)
-        raise Problem("未等到完成回执，请保持耳机连接，使用「当前状态」复核")
+        raise Problem(
+            ui(
+                "No completion confirmation. Keep the earbuds connected and check Status.",
+                "未等到完成回执，请保持耳机连接，使用「当前状态」复核",
+            )
+        )
 
     def status(self):
         state = self.state()
         if state == "absent":
-            self.message("没有本工具正在运行的会话。可选「检查耳机」读取当前设置。")
+            self.message(
+                ui(
+                    "No session is running. Choose Check earbuds to read the current settings.",
+                    "没有本工具正在运行的会话。可选「检查耳机」读取当前设置。",
+                )
+            )
             return 0
         if state in {"staging", "starting", "partial"}:
             self.message(
-                "工作文件尚未就绪，请稍后再试。"
+                ui(
+                    "Setup files are still being prepared. Try again shortly.",
+                    "工作文件尚未就绪，请稍后再试。",
+                )
                 if state != "partial"
-                else "上次传输未完成，可以重新准备。"
+                else ui(
+                    "The last transfer was incomplete. You can start setup again.",
+                    "上次传输未完成，可以重新准备。",
+                )
             )
             return 1
         rows, done = self.result()
         self.message(
-            "上次会话记录"
+            ui("Last session", "上次会话记录")
             if done
-            else "当前会话"
+            else ui("Current session", "当前会话")
             if state == "active"
-            else "上次会话可能中断"
+            else ui("The last session may have been interrupted.", "上次会话可能中断")
         )
         for record in rows:
             value = decode(record)

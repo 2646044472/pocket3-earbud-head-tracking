@@ -62,13 +62,13 @@ internal class BluetoothX3(
     private val listWatch=object:SensorManager.DynamicSensorCallback(){
         override fun onDynamicSensorConnected(s:Sensor){ if(s.type==X3Source.TYPE)refresh() }
         override fun onDynamicSensorDisconnected(s:Sensor) {
-            if(s===sensor){drop("耳机已重新连接，请重新校准");refresh()}
+            if(s===sensor){drop(words.reconnected);refresh()}
         }
     }
     private val audioWatch=object:AudioDeviceCallback(){
         override fun onAudioDevicesAdded(a:Array<out AudioDeviceInfo>)=refresh()
         override fun onAudioDevicesRemoved(a:Array<out AudioDeviceInfo>) {
-            if(routeId!=null && a.any{it.id==routeId}) drop("X3 音频已断开")
+            if(routeId!=null && a.any{it.id==routeId}) drop(words.audioDisconnected)
             refresh()
         }
     }
@@ -104,17 +104,17 @@ internal class BluetoothX3(
         if(closed)return
         try {
             val route=X3Route.current(context)
-            if(route==null){drop("请把蓝牙音频切到 Enco X3");return}
-            if(routeId!=null && route.id!=routeId)drop("音频设备已切换")
+            if(route==null){drop(words.switchAudio);return}
+            if(routeId!=null && route.id!=routeId)drop(words.audioChanged)
             routeId=route.id
             val all=(sm.getSensorList(X3Source.TYPE)+sm.getDynamicSensorList(X3Source.TYPE)).distinct()
             val candidate=all.singleOrNull()?.takeIf{X3Source.accepts(it.type,it.name,it.vendor)}
             if(candidate==null) {
-                drop(if(all.size>1)"请只连接这一副耳机" else "未找到 X3 头姿，请用电脑准备")
+                drop(if(all.size>1)words.singlePair else words.sensorMissing)
                 return
             }
             if(candidate===sensor)return
-            if(sensor!=null)drop("耳机传感器已更新")
+            if(sensor!=null)drop(words.sensorChanged)
             val now=System.nanoTime()
             if(failures>=3 || (failures>0 && now-lastRetry<1300*MS))return
             routeId=route.id
@@ -122,12 +122,12 @@ internal class BluetoothX3(
             lastRetry=now
             val ok=sm.registerListener(this,candidate,16_667,0,main) ||
                 sm.registerListener(this,candidate,20_000,0,main)
-            if(!ok){failures++;drop("手机未开放读取，请重新准备");return}
+            if(!ok){failures++;drop(words.motionRestricted);return}
             failures=0
             sensor=candidate
-            say("已接入 X3，等待角度")
-        }catch(_:SecurityException){drop("请允许随望访问附近设备")}
-        catch(_:Exception){drop("耳机连接变化，请重新连接")}
+            say(words.awaitingMotion)
+        }catch(_:SecurityException){drop(words.allowNearby)}
+        catch(_:Exception){drop(words.reconnectEarbuds)}
     }
     override fun onSensorChanged(e:SensorEvent){
         if(closed || e.sensor!==sensor)return

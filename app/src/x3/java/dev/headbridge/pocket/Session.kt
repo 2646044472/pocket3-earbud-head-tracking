@@ -10,6 +10,10 @@ import android.os.*
 import kotlin.math.*
 
 class SuiWangApp:Application(){
+    override fun onCreate() {
+        super.onCreate()
+        chooseEnglish(getSharedPreferences("control", MODE_PRIVATE).getBoolean("english", false))
+    }
     internal val session by lazy {Session(this)}
 }
 
@@ -36,8 +40,8 @@ internal class Session(val app:Application){
     private var camera:Gimbal?=null
     private var cameraEpoch=0L
     private var origin:CameraPose?=null
-    private var readerMessage="连接耳机后读取角度"
-    private var cameraMessage="蓝牙配对与 Wi-Fi 连接"
+    private var readerMessage=words.inputIdle
+    private var cameraMessage=words.cameraIdle
     var stream=X3Stream()
         private set
     val setup=X3Run(prefs.getBoolean("x3ReturnPending",false))
@@ -49,7 +53,8 @@ internal class Session(val app:Application){
         private set
     var alert=""
         private set
-    var background=false
+    var background=prefs.getBoolean("background",false) &&
+        app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
         private set
     private var starting:StartWindow?=null
     val pendingStart get()=starting!=null
@@ -89,36 +94,36 @@ internal class Session(val app:Application){
     val canStart get()=hasInput && cameraReady && centered && stable && stream.calibrated && !busy &&
         !stream.testing && !setupBusy && !stream.centering && visible && !setup.needsCheck
     val headsetText:String get()=when {
-        phase==X3Run.Phase.PREPARE->"正在核对耳机设置"
-        phase==X3Run.Phase.RECONNECT->"重连中  ·  LHDC"
-        phase==X3Run.Phase.PRIME->if(live)"已收到角度，正在复核" else "正在接入头姿"
-        phase==X3Run.Phase.ENDING->"正在结束"
-        live->"${stream.hz(System.nanoTime())} Hz  ·  "+if(stream.calibrated)"已校准" else "角度接收中"
-        hasInput->if(subscribed && waitingTooLong())"已连接，等待新角度" else readerMessage
-        setup.needsCheck->"未开始读取"
+        phase==X3Run.Phase.PREPARE->words.checkingEarbuds
+        phase==X3Run.Phase.RECONNECT->words.reconnecting
+        phase==X3Run.Phase.PRIME->if(live)words.validatingMotion else words.subscribing
+        phase==X3Run.Phase.ENDING->words.ending
+        live->"${stream.hz(System.nanoTime())} Hz  ·  "+if(stream.calibrated)words.calibrated else words.receiving
+        hasInput->if(subscribed && waitingTooLong())words.waitingFresh else readerMessage
+        setup.needsCheck->words.motionOff
         else->readerMessage
     }
-    val pocketText get()=if(cameraReady)"已连接  ·  反馈正常" else camera?.feedbackIssue?:cameraMessage
+    val pocketText get()=if(cameraReady)words.cameraLive else camera?.feedbackIssue?:cameraMessage
     val guide:String get()=when{
-        active && background->"跟随中，锁屏即停"
-        active->"跟随中，离开此页即停"
-        pendingStart && background && !serviceReady->"正在启动后台跟随"
-        pendingStart->"正在核对新角度，请保持正视"
+        active && background->words.lockStops
+        active->words.leavingStops
+        pendingStart && background && !serviceReady->words.enablingBackground
+        pendingStart->words.checkingFresh
         setupBusy->setup.note
-        stream.centering->"正视前方，停稳后回正"
+        stream.centering->words.centerGuide
         alert.isNotBlank()->alert
-        !hasInput && setup.needsCheck->"请用电脑核对上次的恢复结果"
-        !hasInput->"戴好双耳，将蓝牙音频切到 X3"
+        !hasInput && setup.needsCheck->words.verifyPrevious
+        !hasInput->words.wearFirst
         !live && !subscribed->readerMessage
-        !live && waitingTooLong()->"请保持播放，或开启静音音轨"
-        !live->"等待第一组耳机角度"
-        !stream.verified->"轻轻转头，再回到正前方"
-        !centered->"请正视前方，停稳后自动回正"
-        !stream.calibrated->"可先预览，再校准转头和俯仰"
-        !hasCamera->"校准完成，连接 Pocket 3 即可跟随"
+        !live && waitingTooLong()->words.keepPlaying
+        !live->words.firstInput
+        !stream.verified->words.turnGently
+        !centered->words.autoCenter
+        !stream.calibrated->words.previewFirst
+        !hasCamera->words.readyToPair
         !cameraReady->pocketText
-        !stable->"正视前方，保持头部稳定"
-        else->"准备就绪，确认云台周围无遮挡"
+        !stable->words.faceForward
+        else->words.readyToStart
     }
     private fun waitingTooLong()=System.nanoTime()-openedAt>3500*MS
     fun canRead()=Build.VERSION.SDK_INT<31 || app.checkSelfPermission(
@@ -126,7 +131,7 @@ internal class Session(val app:Application){
     private val screen=object:BroadcastReceiver(){
         override fun onReceive(c:Context,i:Intent){
             if(i.action==Intent.ACTION_SCREEN_OFF){
-                stop("已锁屏，跟随已停")
+                stop(words.screenOff)
                 release()
             }
         }
@@ -143,7 +148,7 @@ internal class Session(val app:Application){
         if(!value){
             stream.cancelCenter()
             if(stream.testing)stream.cancelCheck()
-            if(busy && (pendingStart || !background || !serviceReady))stop("已离开控制页")
+            if(busy && (pendingStart || !background || !serviceReady))stop(words.leftScreen)
             if(!busy)ui.postDelayed(idleRelease,if(pocket!=null && camera==null)65_000 else 30_000)
         }
         wake()
@@ -161,15 +166,15 @@ internal class Session(val app:Application){
         if(clear){stream.cut();tone?.close();tone=null}
         resetPreview()
         readerMessage=message
-        if(alert.isBlank() || alert.startsWith("请停稳"))alert=""
+        if(alert.isBlank() || alert.startsWith(words.holdStill))alert=""
         wake()
     }
     /** Only called by the real sensor owner. Event arrays do not cross a thread boundary. */
     private fun frame(v:FloatArray,age:Long,now:Long,reset:Boolean){
         when(stream.event(v,age,now,reset)){
-            X3Stream.Event.RESET -> lost("角度已重置，请重新校准",false)
+            X3Stream.Event.RESET -> lost(words.resetMotion,false)
             X3Stream.Event.ACCEPTED -> {
-                if(alert=="等待有效角度" || alert=="未读到角度，请检查播放")alert=""
+                if(alert==words.waitingValid || alert==words.noData)alert=""
                 if(stream.valid==1)wake()
             }
             else->Unit
@@ -180,16 +185,16 @@ internal class Session(val app:Application){
             val old=phase
             setup.poll(SystemClock.elapsedRealtime())
             if(old!=phase && (phase==X3Run.Phase.ENDING || phase==X3Run.Phase.VERIFY)){
-                if(busy)stop("准备会话已结束")
+                if(busy)stop(words.setupEnded)
                 dropInput()
                 disconnect()
                 if(visible)alert=setup.note
             }
         }
-        if(stream.timeout(now))lost("角度中断，请检查播放",false)
+        if(stream.timeout(now))lost(words.motionInterrupted,false)
         when(stream.update(now)){
-            HeadWindow.Center.READY->{resetPreview();if(!busy && alert.startsWith("回正"))alert=""}
-            HeadWindow.Center.EXPIRED->alert="回正超时，请停稳后重试"
+            HeadWindow.Center.READY->{resetPreview();if(!busy && alert.startsWith(words.recenter))alert=""}
+            HeadWindow.Center.EXPIRED->alert=words.recenterTimeout
             else->Unit
         }
         starting?.let { attempt ->
@@ -198,14 +203,14 @@ internal class Session(val app:Application){
             val checkedAt=System.nanoTime()
             if(!visible || !stream.calibrated || !stream.ready(checkedAt) || !cameraReady ||
                 setupBusy || setup.needsCheck || frame==null || pose==null){
-                stop("启动条件变化，请保持静止重试")
+                stop(words.conditionsChanged)
                 return
             }
             when(attempt.poll(checkedAt,frame.time,pose.time,serviceReady)){
                 StartWindow.Result.WAIT->Unit
                 StartWindow.Result.READY->arm()
                 StartWindow.Result.EXPIRED->stop(if(background && !serviceReady)
-                    "后台服务未就绪" else "未收到新角度，请停稳重试")
+                    words.foregroundMissing else words.retryAfterData)
             }
             return
         }
@@ -220,7 +225,7 @@ internal class Session(val app:Application){
             if(active && p!=null && home!=null)stats?.update(sentAt,stamp,p.time,follower.smoothed,
                 Angles(p.yaw-home.yaw,wrap(home.pitch-p.pitch)))
             if(!active)stop(g?.feedbackIssue?:follower.state)
-            else if(!stream.calibrated || g==null || p==null || !g.move(output,sentAt,stamp,p.time))stop("反馈已过期，跟随停止")
+            else if(!stream.calibrated || g==null || p==null || !g.move(output,sentAt,stamp,p.time))stop(words.feedbackExpired)
         }else if(angle!=null){
             val step=if(previewAt==0L).035 else (now-previewAt)*1e-9
             preview=previewFilter.update(followTarget(angle,gain,false),step,response)
@@ -228,10 +233,23 @@ internal class Session(val app:Application){
         }else if(previewAt!=0L)resetPreview()
     }
     private val ticker=object:Runnable{
+        private var yieldedToInput = false
+
         override fun run(){
             queued=false
             if(!visible && !busy && !setup.managed)return
             val now=System.nanoTime()
+            // Opening or closing a sheet can temporarily block the renderer.
+            // While disarmed, let already queued Binder samples run once before
+            // declaring a gap. The reader still checks their original timestamps,
+            // and the full start window still applies. Never defer an active stop.
+            if (!active && !yieldedToInput && stream.last != null && !stream.fresh(now)) {
+                yieldedToInput = true
+                queued = true
+                control.post(this)
+                return
+            }
+            yieldedToInput = false
             tick(now)
             if(visible && now-lastPaint>=30*MS){
                 lastPaint=now
@@ -252,7 +270,7 @@ internal class Session(val app:Application){
         dropInput()
         stream=X3Stream()
         alert=""
-        readerMessage="检查蓝牙和角度通道"
+        readerMessage=words.checkingInput
         openedAt=System.nanoTime()
         return try{
             val next=X3Reader(app,::frame,{m->lost(m)},{readerMessage=it})
@@ -269,14 +287,14 @@ internal class Session(val app:Application){
             wake()
             true
         }catch(_:Exception){
-            dropInput();alert="未接入耳机，请检查蓝牙和附近设备权限";false
+            dropInput();alert=words.missingInput;false
         }
     }
     private fun preparePlayback(candidate:X3Reader,by:Long) {
         if(candidate!==priming || candidate!==reader || phase!=X3Run.Phase.PRIME)return
         val endpoint=X3Route.current(app)?.id
         if(endpoint==null){
-            if(System.nanoTime()>=by){priming=null;alert="请把音频切回 X3";return}
+            if(System.nanoTime()>=by){priming=null;alert=words.switchToX3;return}
             ui.postDelayed({preparePlayback(candidate,by)},280)
             return
         }
@@ -284,8 +302,8 @@ internal class Session(val app:Application){
         ui.postDelayed({
             if(priming===candidate && candidate===reader && phase==X3Run.Phase.PRIME){
                 priming=null
-                if(X3Route.current(app)?.id!=endpoint){dropInput();alert="音频输出已变化"}
-                else try{candidate.start()}catch(_:Exception){dropInput();alert="无法订阅 X3 头姿"}
+                if(X3Route.current(app)?.id!=endpoint){dropInput();alert=words.outputChanged}
+                else try{candidate.start()}catch(_:Exception){dropInput();alert=words.subscribeFailure}
             }
         },1600L)
     }
@@ -294,28 +312,28 @@ internal class Session(val app:Application){
         tone?.close();tone=null
         if(!enable){alert="";return}
         val id=reader?.endpoint
-        if(id==null || !subscribed){alert="请先接入 X3 头姿通道";return}
+        if(id==null || !subscribed){alert=words.connectInputFirst;return}
         playQuiet(id)
     }
     private fun playQuiet(id:Int){
         tone=QuietTrack(app,id){failed->
             if(failed===tone){
                 tone=null
-                if(busy)stop("静音音轨中断，跟随停止")
-                else alert="静音音轨不可用，请用音乐播放"
+                if(busy)stop(words.silentEnded)
+                else alert=words.silentUnavailable
             }
         }.also{it.start()}
         alert=""
     }
     private fun dropInput(){
         priming=null
-        if(busy)stop("已断开耳机输入")
+        if(busy)stop(words.inputDisconnected)
         tone?.close();tone=null
         if(stream.valid>0 && reader!=null)lastInput=stream.summary(System.nanoTime()).substringBeforeLast("\n")
         reader?.close();reader=null
         stream.cut()
         resetPreview()
-        readerMessage="连接耳机后读取角度"
+        readerMessage=words.inputIdle
     }
     fun endInput(){
         dropInput()
@@ -334,24 +352,37 @@ internal class Session(val app:Application){
     fun finishCheck(check:X3Check):X3Check.Result{
         val result=stream.finish(check,System.nanoTime())
         resetPreview()
-        alert=if(result.ok)"" else "校准未完成，可重新试一次"
+        alert=if(result.ok)"" else words.calibrationFailed
         return result
     }
     fun center(){
         if(busy || setupBusy || stream.testing)return
         val result=stream.center(System.nanoTime())
         alert=when(result){
-            HeadWindow.Center.NO_INPUT->"等待有效角度"
+            HeadWindow.Center.NO_INPUT->words.waitingValid
             else->""
         }
         resetPreview()
         wake()
     }
+    val canChangeLanguage get() = !busy && !setup.managed && !hasInput && !hasCamera && !stream.testing
+
+    fun changeLanguage(english: Boolean): Boolean {
+        if (!canChangeLanguage || words.english == english) return false
+        chooseEnglish(english)
+        prefs.edit().putBoolean("english", english).apply()
+        readerMessage = words.inputIdle
+        cameraMessage = words.cameraIdle
+        alert = ""
+        return true
+    }
+
     fun configure(g:Double,r:Response,horizontal:Boolean,vertical:Boolean,bg:Boolean) {
         if(busy || !g.isFinite())return
         gain=g.coerceIn(.3,1.2);response=r;reverseYaw=horizontal;reversePitch=vertical;background=bg
         prefs.edit().putFloat("x3Gain",gain.toFloat()).putBoolean("x3ReverseYaw",reverseYaw)
-            .putBoolean("x3ReversePitch",reversePitch).putString("response",r.name).apply()
+            .putBoolean("x3ReversePitch",reversePitch).putString("response",r.name)
+            .putBoolean("background",bg).apply()
         alert=""
         resetPreview()
         wake()
@@ -373,24 +404,24 @@ internal class Session(val app:Application){
         wake()
     }
     fun disconnect(){
-        if(busy)stop("已断开 Pocket 3")
+        if(busy)stop(words.pocketLost)
         cameraEpoch++
-        report?.finish("已断开相机")
+        report?.finish(words.cameraLost)
         if(pocket!=null)pocket?.close() else camera?.close()
         pocket=null;camera=null
-        cameraMessage="蓝牙配对与 Wi-Fi 连接"
+        cameraMessage=words.cameraIdle
     }
     fun begin(){
         if(busy)return
-        if(!canStart){alert="请检查校准和相机反馈，面向前方停稳";return}
+        if(!canStart){alert=words.recheckBeforeStart;return}
         if(background && !app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()){
-            alert="请开启通知，或改用前台跟随";return
+            alert=words.notificationsRequired;return
         }
         starting=StartWindow(System.nanoTime(),background)
         if(background){
             serviceReady=false
             runCatching {app.startForegroundService(Intent(app,FollowService::class.java))}
-                .onFailure { stop("未能启动后台，请改用前台跟随");return }
+                .onFailure { stop(words.backgroundFailed);return }
         }
         control.removeCallbacks(ticker);queued=false;wake()
     }
@@ -404,20 +435,20 @@ internal class Session(val app:Application){
             (background && !serviceReady) || link==null || p==null || !p.valid(t) ||
             !stream.ready(t) || stream.center(t)!=HeadWindow.Center.READY ||
             !link.arm(t) || !follower.arm(p,t,false,response)){
-            stop("启动条件变化，请保持静止重试");return
+            stop(words.conditionsChanged);return
         }
         resetPreview()
         origin=p
         stats=TrackingStats(t,response,gain)
-        report?.stage("已开始跟随")
+        report?.stage(words.trackingStarted)
         alert=""
     }
-    fun stop(why:String="已停止，保持当前位置"){
+    fun stop(why:String=words.stoppedAtPosition){
         stream.cancelCenter()
         starting=null
         if(origin!=null){
             stats?.end(System.nanoTime(),why)
-            report?.stage("已停止跟随")
+            report?.stage(words.trackingStopped)
         }
         origin=null
         camera?.stop()
@@ -431,18 +462,18 @@ internal class Session(val app:Application){
     val hasSummary get()=stats!=null || report!=null || stream.valid>0 || lastInput.isNotEmpty()
     fun summary():String=buildString {
         val now=System.nanoTime()
-        stats?.let { appendLine("最近一次跟随");appendLine(it.summary(now));appendLine() }
+        stats?.let { appendLine(words.lastTracking);appendLine(it.summary(now));appendLine() }
         val readings=if(reader!=null && stream.valid>0)stream.summary(now) else lastInput
         if(readings.isNotEmpty()){
-            appendLine(if(hasInput && stream.valid>0)"本次耳机读取" else "上次耳机读取")
-            appendLine(readings.removePrefix("正在接收  ·  ").removePrefix("已暂停  ·  "))
+            appendLine(if(hasInput && stream.valid>0)words.currentInput else words.lastInput)
+            appendLine(readings.removePrefix(words.receivingPrefix).removePrefix(words.pausedPrefix))
             appendLine()
         }
         report?.let{append(it.summary(now))}
     }.trimEnd()
 
     fun release(){
-        if(busy)stop("控制会话已结束")
+        if(busy)stop(words.controlEnded)
         endInput()
         disconnect()
     }
@@ -475,7 +506,7 @@ internal class Session(val app:Application){
             val minutes=if(recovery)10 else method.drop(5).toIntOrNull()?:return "unknown"
             if(!setup.start(now,minutes))return "busy"
             if(!savePending(true)){setup.finish(false);return "unavailable"}
-            if(recovery)setup.end(now,"正在核对并恢复耳机设置")
+            if(recovery)setup.end(now,words.restoringSettings)
             alert=""
             wake()
             return if(recovery)"ending" else "prepare"
@@ -549,19 +580,19 @@ class FollowService:Service(){
                     (manager.getNotificationChannel(channel)?.importance ?: 0)>0 &&
                     manager.activeNotifications.any{it.id==notificationId}
             }.getOrDefault(false)
-            if(!available)session.stop("控制通知不可用，跟随已停")
+            if(!available)session.stop(words.stopNotificationMissing)
             else handler.postDelayed(this,1500L)
         }
     }
     override fun onBind(i:Intent?)=null
     override fun onStartCommand(intent:Intent?,flags:Int,id:Int):Int {
         if(intent?.action=="stop" || !session.pendingStart) {
-            if(intent?.action=="stop")session.stop("已从通知停止")
+            if(intent?.action=="stop")session.stop(words.notificationStop)
             stopSelf();return START_NOT_STICKY
         }
         try {
             val nm=getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(channel,"云台跟随",NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(channel,words.notificationChannel,NotificationManager.IMPORTANCE_LOW))
             check(nm.areNotificationsEnabled() && nm.getNotificationChannel(channel).importance>0)
             val open=PendingIntent.getActivity(this,11,Intent(this,MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE)
@@ -570,23 +601,23 @@ class FollowService:Service(){
                 .apply {
                     if(Build.VERSION.SDK_INT>=31)setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 }
-                .setContentTitle("随望 · 正在控制 Pocket 3").setContentText("Enco X3 · 锁屏即停")
+                .setContentTitle(words.notificationTitle).setContentText(words.notificationBody)
                 .setContentIntent(open).setDeleteIntent(stop).setSmallIcon(R.drawable.ic_notify)
-                .addAction(Notification.Action.Builder(null,"停止跟随",stop).build()).build()
+                .addAction(Notification.Action.Builder(null,words.stopTracking,stop).build()).build()
             startForeground(notificationId,n,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             session.serviceReady=true
             handler.removeCallbacks(stopControl)
             handler.postDelayed(stopControl,1500L)
         }catch(_:Exception){
-            session.stop("后台运行不可用，请使用前台模式");stopSelf()
+            session.stop(words.foregroundUnavailable);stopSelf()
         }
         return START_NOT_STICKY
     }
-    override fun onTaskRemoved(rootIntent: Intent?) {session.stop("已关闭应用");session.release();stopSelf()}
+    override fun onTaskRemoved(rootIntent: Intent?) {session.stop(words.appClosed);session.release();stopSelf()}
     override fun onDestroy(){
         handler.removeCallbacks(stopControl)
         session.serviceReady=false
-        if (session.background && session.busy)session.stop("后台服务已停止")
+        if (session.background && session.busy)session.stop(words.serviceEnded)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

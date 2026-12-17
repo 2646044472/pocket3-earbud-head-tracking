@@ -43,7 +43,7 @@ final class X3PhoneAudio {
     boolean on()throws Exception{
         if(!available())return false;
         attempted=true;
-        Pilot.trace("开始临时对照 · 手机空间音频原为关，原请求相对环境，设备头追原为开。");
+        Pilot.trace("Starting the temporary check. Phone spatial audio was off, world-relative mode was requested, and device head tracking was on.");
         Spatializer.class.getMethod("setEnabled",boolean.class).invoke(spatial,true);
         {
             // Reapply only the two *already active* preferences for this exact
@@ -52,7 +52,7 @@ final class X3PhoneAudio {
             Spatializer.class.getMethod("setHeadTrackerEnabled",boolean.class,attrsType).invoke(spatial,true,attrs);
             if(!route.getAsBoolean() || !configured())return false;
             Spatializer.class.getMethod("setDesiredHeadTrackingMode",int.class).invoke(spatial,1);
-            Pilot.trace("X3_REAPPLY · 已显式重申本机对这副耳机的头追开启和相对环境请求。");
+            Pilot.trace("X3_REAPPLY · Requested head tracking and world-relative mode again for these earbuds.");
         }
         SystemClock.sleep(740);
         active=spatial.isEnabled() && configured();
@@ -80,8 +80,8 @@ final class X3PhoneAudio {
         }catch(Exception problem){return false;}
         finally{
             restored=ok;
-            Pilot.trace(ok?"本次改动的空间音频状态已核对恢复。手机空间处理已关，原请求与设备头追保持。":
-                "未确认恢复手机空间音频，请核对手机音效与原来的头追状态。");
+            Pilot.trace(ok?"Phone settings restored. Spatial processing is off. The original mode request and device head tracking are unchanged.":
+                "Could not confirm restoration. Check phone spatial audio and the original head-tracking setting.");
         }
     }
 }

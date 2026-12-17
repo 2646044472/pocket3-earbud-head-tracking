@@ -165,17 +165,17 @@ internal class X3Stream {
     }
     fun summary(now:Long):String=buildString {
         val rate=if(total>0)intervals*1e9/total else 0.0
-        append(if(live(now))"正在接收" else if(valid>0)"已暂停" else "等待数据")
-        append(String.format(Locale.ROOT,"  ·  %d 帧  ·  %.1f Hz",valid,rate))
-        append("\n已忽略 $skipped 帧，信号重置 $losses 次")
+        append(if(live(now))words.streaming else if(valid>0)words.paused else words.waitingAngles)
+        append(String.format(Locale.ROOT,words.sampleStats,valid,rate))
+        append(words.rejectedStats(skipped, losses))
         if(valid>0)append(String.format(Locale.ROOT,
-            "\n收帧延时均值 %.1f ms，峰值 %.1f ms\n最长帧间隔 %.1f ms，最大转角 %.1f°",
+            words.ageStats,
             latencySum.toDouble()/valid/MS, maxLatency.toDouble()/MS,worst.toDouble()/MS,peak))
         append("\n").append(when{
-            calibrated->"本次连接已校准双轴"
-            verified->"已确认角度变化，待校准双轴"
-            valid>0->"请左右转头，确认角度变化"
-            else->"尚未收到有效的 X3 角度"
+            calibrated->words.axesReady
+            verified->words.motionVerified
+            valid>0->words.motionRequested
+            else->words.noValidData
         })
     }
 }
