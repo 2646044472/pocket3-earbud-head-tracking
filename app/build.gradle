@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+android {
+    namespace 'dev.headbridge.pocket'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'dev.headbridge.pocket'
+        minSdk 29
+        targetSdk 35
+        versionCode 24
+        versionName '0.7.0'
+    }
+    sourceSets {
+        test.java.srcDir 'src/fixture/java'
+        debug.java.srcDir 'src/fixture/java'
+        main {
+            java.srcDir 'src/x3/java'
+            manifest.srcFile 'src/x3/AndroidManifest.xml'
+        }
+        debug.java.srcDir 'src/x3Debug/java'
+        debug.manifest.srcFile 'src/x3Debug/AndroidManifest.xml'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    kotlinOptions { jvmTarget = '11' }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'x3-release.pro'
+        }
+    }
+    testOptions { unitTests.returnDefaultValues = false }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

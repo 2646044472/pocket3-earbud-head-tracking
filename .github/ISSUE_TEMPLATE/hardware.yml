@@ -1,0 +1,55 @@
+name: "Hardware report · 真机联调"
+description: "Share a reproducible result from earbuds, the phone or a physical camera. 欢迎分享任一环节的实测结果。"
+title: "[Hardware] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or 中文. Please summarize results without raw logs, captures, system reports or identifiers.
+        公开内容请只用脱敏摘要，不要上传系统报告、抓包、设备地址、序列号、配对资料或密钥。
+  - type: dropdown
+    id: stage
+    attributes:
+      label: "Furthest stage tested · 实测到哪一步"
+      options:
+        - "Earbud connection · 耳机连接"
+        - "Live samples · 实时数据"
+        - "Independent yaw and pitch · 双轴校准"
+        - "Camera pairing or feedback · 相机配对或反馈"
+        - "Physical gimbal movement · 实体云台运动"
+        - "Stopping or restoration · 停止或恢复"
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: "Hardware and software · 设备与版本"
+      description: "App version or commit, phone model, Android API, earbud model and firmware. Include camera firmware if relevant."
+      placeholder: "随望版本、手机型号、系统版本、耳机型号和固件、相机固件（如有）"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Conditions and steps · 复现条件与步骤"
+      description: "Direct or USB preparation, codec, playback, sound settings and actions. 说明读取方式、编码、播放状态、音效和操作顺序。"
+    validations:
+      required: true
+  - type: textarea
+    id: observations
+    attributes:
+      label: "Observed result · 实际结果"
+      description: "Approximate sample rate, whether turns and nods are independent, camera direction or first failed step. 请注明数据来源。"
+    validations:
+      required: true
+  - type: dropdown
+    id: recovery
+    attributes:
+      label: "Preparation settings restored · 准备工具设置恢复情况"
+      options:
+        - "Not used · 未使用"
+        - "Confirmed · 已确认"
+        - "Unconfirmed · 未确认"
+        - "Unexpected settings remain · 仍有设置异常"
+    validations:
+      required: true

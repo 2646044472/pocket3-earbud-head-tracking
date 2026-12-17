@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Keep this declaration aligned with the production manifest.
+             AGP 8.5 checks the debug overlay in isolation when it has services. -->
+        <service android:name=".FollowService" android:exported="false"
+            android:foregroundServiceType="connectedDevice"/>
+        <service android:name=".AvdInput" android:exported="false" android:process=":x3input"/>
+    </application>
+    <instrumentation android:name=".X3VirtualRun" android:targetPackage="dev.headbridge.pocket"/>
+</manifest>
