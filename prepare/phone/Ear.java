@@ -19,6 +19,7 @@ final class Ear implements AutoCloseable {
     private Wire stream;
     private volatile boolean expired;
     private boolean identified;
+    private Boolean capabilities;
 
     Ear(BluetoothDevice d, AudioManager a, AudioDeviceInfo out) {
         device=d;audio=a;routeId=out.getId();
@@ -57,7 +58,9 @@ final class Ear implements AutoCloseable {
         boolean wear=Wire.worn(ask(Wire.Field.WEAR));
         boolean single=Wire.onlyThis(ask(Wire.Field.PEERS));
         int mode=Wire.code(ask(Wire.Field.EFFECT));
-        boolean flags=Wire.supported(ask(Wire.Field.FLAGS));
+        // Model capability flags are constant for the life of this socket.
+        if(capabilities==null)capabilities=Wire.supported(ask(Wire.Field.FLAGS));
+        boolean flags=capabilities;
         int quality=Wire.option(ask(Wire.Field.QUALITY),24);
         int game=Wire.option(ask(Wire.Field.GAME),40);
         int codec=Wire.code(ask(Wire.Field.CODEC));
@@ -69,21 +72,16 @@ final class Ear implements AutoCloseable {
                 !same() || !f.write())throw new Plan.Stop("CONFLICT");
         ask(f);
     }
-    void effect(boolean restore)throws Exception{
-        Settings s=read();
-        if(restore ? !s.staging() : s.blocker()!=null)throw new Plan.Stop("CONFLICT");
-        preference(restore?Wire.Field.TRACKING:Wire.Field.QUIET);
-        SystemClock.sleep(restore?620:160);
-        Settings check=read();
-        if(restore ? !check.original() : !(check.staging() && check.compatible()))
-            throw new Plan.Stop("EFFECT");
+    void restoreTracking()throws Exception{
+        if(!read().staging())throw new Plan.Stop("CONFLICT");
+        preference(Wire.Field.TRACKING);
+        SystemClock.sleep(620);
+        if(!read().original())throw new Plan.Stop("EFFECT");
     }
-    void hi(boolean enable)throws Exception{
+    void restoreQuality()throws Exception{
         Settings s=read();
-        if(enable ? !(s.staging() && s.compatible()) : !s.high())throw new Plan.Stop("CONFLICT");
-        // The peer can reboot after receiving the command and before sending
-        // the reply. The next state is decided only by a new verified socket.
-        preference(enable?Wire.Field.HI_ON:Wire.Field.HI_OFF);
+        if(!s.known() || s.quality!=1)throw new Plan.Stop("CONFLICT");
+        preference(Wire.Field.HI_OFF);
     }
     @Override public void close(){
         try{if(socket!=null)socket.close();}catch(IOException ignored){}

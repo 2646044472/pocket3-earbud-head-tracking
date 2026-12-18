@@ -1,6 +1,6 @@
 # Third-party notices
 
-SuiWang's original code and documentation are provided under the [MIT License](LICENSE). Copyright and permission notices for incorporated work remain with their original authors. The versions below identify the camera projects used during development.
+Vela's original code and documentation are provided under the [MIT License](LICENSE). Copyright and permission notices for incorporated work remain with their original authors. The versions below identify the camera projects used during development.
 
 ## Camera communication
 
@@ -12,6 +12,13 @@ SuiWang's original code and documentation are provided under the [MIT License](L
 | [dji-remote](https://github.com/dimadesu/dji-remote) by Dmytro Antonov | DUML framing, binary readers, writers and checksums | [MIT](app/src/main/assets/licenses/LICENSES/dji-remote-MIT.txt) |
 
 The app bundles the [upstream notices](app/src/main/assets/licenses/THIRD_PARTY_NOTICES.md) alongside the licenses. See [protocol references](app/src/main/assets/licenses/SuiWang-sources.md) for the Android head-tracking specification, AOSP, OppoPods, EncoDeck and the Enco X3 research that informed interoperability work. Vendor firmware, account details and pairing records are excluded.
+
+## Android dependencies
+
+- [Shizuku API and provider](https://github.com/RikkaApps/Shizuku-API) 13.1.5 connect to the separately installed [Shizuku app](https://github.com/RikkaApps/Shizuku) for user-authorized phone setup. See the bundled [MIT license](app/src/main/assets/licenses/LICENSES/Shizuku-API-MIT.txt).
+- [Google ML Kit Face Detection](https://developers.google.com/ml-kit/vision/face-detection/android) 16.1.7 includes the on-device face model used for calibration. See [ML Kit terms](https://developers.google.com/ml-kit/terms) and [data disclosures](https://developers.google.com/ml-kit/android-data-disclosure).
+
+Gradle resolves these components separately. Their own terms apply.
 
 ## Build tooling
 

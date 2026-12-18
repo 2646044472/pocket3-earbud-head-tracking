@@ -7,6 +7,7 @@ import android.bluetooth.le.*
 import android.content.Context
 import android.net.*
 import android.net.wifi.WifiNetworkSpecifier
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 import dev.konraditurbe.osmosis.ble.BleConstants
@@ -36,7 +37,8 @@ internal fun cameraOnWifi(network:Network, status:(String)->Unit, lost:(String)-
 internal class PocketLink(
     private val context:Context, private val status:(String)->Unit,
     private val connected:(Gimbal)->Unit, private val lost:(String)->Unit,
-    private val cameraFactory:CameraFactory=::cameraOnWifi
+    private val cameraFactory:CameraFactory=::cameraOnWifi,
+    private val interrupted:(Gimbal)->Unit={}
 ) : Closeable, GattClient.Listener {
     private val ui=Handler(Looper.getMainLooper())
     private val cm=context.getSystemService(ConnectivityManager::class.java)
@@ -49,6 +51,13 @@ internal class PocketLink(
     private var bt:GattClient?=null
     private var request: ConnectivityManager.NetworkCallback?=null
     private var gimbal:Gimbal?=null
+    private var currentNetwork:Network?=null
+    private val retries=LinkRetries()
+    private var repairing=false
+    val reconnecting get()=repairing && !closed
+    private var networkSerial=0L
+    private val recovering get()=if(words.english)"Reconnecting to Pocket 3…" else "正在重连原来的 Pocket 3…"
+    private var radio:WifiManager.WifiLock?=null
     private var name=""
     private var pass=""
     private var paired=false
@@ -114,7 +123,7 @@ internal class PocketLink(
                 if (name.isNotBlank() && pass.isNotBlank()) {
                     joining=true
                     status(words.wakeWifi)
-                    later(3000) { join() }
+                    later(1100) { join() }
                 }
             }
         }
@@ -124,8 +133,16 @@ internal class PocketLink(
         paired=true
         status(words.readingWifi)
         later(100){ bt?.writeCommand(OsmoCommands.session5310()) }
-        later(900){ bt?.writeCommand(OsmoCommands.wifiQuery(7,id=0x8007)) }
-        later(1400){ bt?.writeCommand(OsmoCommands.wifiQuery(14,id=0x800e)) }
+        // Some cameras acknowledge pairing before their AP is ready. Retry
+        // only missing fields, never repeat approval or the system Wi-Fi sheet.
+        for((index,delay) in listOf(500L,2350L,4680L).withIndex()){
+            later(delay){
+                if(!joining && name.isBlank())bt?.writeCommand(OsmoCommands.wifiQuery(7,id=0x8007+index*16))
+            }
+            later(delay+370){
+                if(!joining && pass.isBlank())bt?.writeCommand(OsmoCommands.wifiQuery(14,id=0x800e+index*16))
+            }
+        }
         later(2000){ keepAlive() }
         later(7900){ if (!joining) fail(words.missingWifi) }
     }
@@ -140,23 +157,123 @@ internal class PocketLink(
         val req=NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .setNetworkSpecifier(specifier).build()
-        val cb=object: ConnectivityManager.NetworkCallback(){
+        requestWifi(req,false)
+    }
+    private fun requestWifi(req:NetworkRequest,retry:Boolean){
+        val cb=object:ConnectivityManager.NetworkCallback(){
             override fun onAvailable(network:Network)=later {
-                if (gimbal==null) {
-                    status(words.joiningCamera)
-                    val link=cameraFactory(network,
-                        {msg->later{status(msg)}},{msg->later{fail(msg)}},clientId)
-                    gimbal=link
-                    connected(link)
-                    link.start()
+                if(request===this)available(network)
+            }
+            override fun onLost(network: Network) = later {
+                if(request!==this || currentNetwork!=network)return@later
+                if(!retries.wifi()){fail(words.wifiLost);return@later}
+                currentNetwork=null
+                val serial=++networkSerial
+                detach()
+                runCatching{radio?.release()};radio=null
+                // Android may satisfy the same request with a fresh
+                // Network. Otherwise renew only this camera's specifier.
+                later(1400) renew@{
+                    if(request!==this || currentNetwork!=null || networkSerial!=serial)return@renew
+                    request=null
+                    runCatching{cm.unregisterNetworkCallback(this)}
+                    requestWifi(req,true)
                 }
             }
-            override fun onLost(network: Network) = later { fail(words.wifiLost) }
-            override fun onUnavailable() = later { fail(words.wifiUnavailable) }
+            override fun onUnavailable()=later {
+                if(request!==this)return@later
+                // Never repeat a declined initial or replacement prompt.
+                if(currentNetwork!=null && !retry && retries.wifi()){
+                    currentNetwork=null
+                    ++networkSerial
+                    detach()
+                    request=null
+                    later(550){if(request==null)requestWifi(req,true)}
+                }else fail(words.wifiUnavailable)
+            }
         }
         request=cb
-        status(words.joinWifi)
-        cm.requestNetwork(req,cb,45_000)
+        status(if(retry)recovering else words.joinWifi)
+        cm.requestNetwork(req,cb,if(retry)16_000 else 45_000)
+    }
+    private fun available(network:Network){
+        if(currentNetwork==network)return
+        if(currentNetwork!=null)detach()
+        ++networkSerial
+        currentNetwork=network
+        status(if(repairing)recovering else words.joiningCamera)
+        if(radio==null)radio=runCatching {
+            context.applicationContext.getSystemService(WifiManager::class.java)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY,"Vela:Pocket3")
+                .apply{setReferenceCounted(false);acquire()}
+        }.getOrNull()
+        openLink(network,!repairing)
+    }
+    private fun detach(){
+        val prior=gimbal
+        gimbal=null
+        repairing=true
+        retries.interrupted()
+        if(prior!=null){
+            prior.stop()
+            prior.close()
+            interrupted(prior)
+        }
+        if(!closed)status(recovering)
+    }
+    private fun restartSocket(network:Network,link:Gimbal,message:String){
+        if(gimbal!==link || network!=currentNetwork)return
+        if(!retries.socket(android.os.SystemClock.elapsedRealtime())){fail(message);return}
+        val serial=networkSerial
+        detach()
+        later(300){
+            if(serial==networkSerial && currentNetwork==network && gimbal==null)
+                openLink(network,false,quick=message!=words.noLink)
+        }
+    }
+    private fun watchLink(network:Network,link:Gimbal){
+        var lastHealthy:Long?=null
+        val check=object:Runnable{
+            override fun run(){
+                if(closed || gimbal!==link || currentNetwork!=network)return
+                val at=System.nanoTime()
+                if(link.healthy(at)){
+                    lastHealthy=at
+                    retries.healthy(android.os.SystemClock.elapsedRealtime())
+                    if(repairing){
+                        repairing=false
+                        status(words.cameraLive)
+                    }
+                }else{
+                    retries.interrupted()
+                    // Keep the Wi-Fi attachment. A valid heartbeat does
+                    // not prove that the angle stream is still running.
+                    val since=lastHealthy
+                    if(since!=null && link.feedbackIssue==null && at-since>=1250*MS){
+                        restartSocket(network,link,words.gimbalLost)
+                        return
+                    }
+                }
+                ui.postDelayed(this,200)
+            }
+        }
+        ui.postDelayed(check,160)
+    }
+    private fun openLink(network:Network,first:Boolean,quick:Boolean=true){
+        if(closed || currentNetwork!=network)return
+        lateinit var link:Gimbal
+        link=cameraFactory(network,{msg->later{if(gimbal===link)status(msg)}},{msg->later{
+            if(gimbal===link){
+                if(first && msg==words.noLink){
+                    status(if(words.english)"Retrying camera handshake…" else "正在重试云台握手…")
+                    later(600){if(gimbal===link)openLink(network,false,quick=false)}
+                }else restartSocket(network,link,msg)
+            }
+        }},clientId)
+        gimbal=link
+        connected(link)
+        link.start(quick)
+        watchLink(network,link)
     }
     private fun fail(why:String){
         if(closed)return
@@ -165,8 +282,10 @@ internal class PocketLink(
     override fun close(){
         if (closed)return
         closed=true
+        retries.close();repairing=false;currentNetwork=null;networkSerial++
         ui.removeCallbacksAndMessages(null)
         gimbal?.close();gimbal=null
+        runCatching{radio?.release()};radio=null
         // Give the UDP thread time for its final neutral burst before dropping the AP.
         request?.let { cb -> Handler(Looper.getMainLooper()).postDelayed({
             runCatching { cm.unregisterNetworkCallback(cb) }

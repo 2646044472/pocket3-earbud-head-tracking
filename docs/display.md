@@ -2,9 +2,11 @@
 
 [Testing](testing.md) · [Hardware guide](hardware.md)
 
-SuiWang adapts to the size Android gives the app. The Xiaomi 15 Pro has a [1440 × 3200 display](https://www.mi.com/prod/xiaomi-15-pro/specs). The density values below are test inputs. A real phone can have a different resolution, display zoom, font size, gesture area and camera cutout.
+Vela adapts to the size Android gives the app. The Xiaomi 15 Pro has a [1440 × 3200 display](https://www.mi.com/prod/xiaomi-15-pro/specs). The density values below are test inputs. A real phone can have a different resolution, display zoom, font size, gesture area and camera cutout.
 
 ## Emulator matrix
+
+This is the historical 0.7.1 display matrix. The 0.7.7 screenshots use a 1080 × 2400 API 35 emulator. The other sizes remain useful regression checks.
 
 Use a **disposable API 37 emulator**. The examples assume a fresh AVD with no existing display overrides. Only target the emulator created for your test.
 
@@ -40,6 +42,6 @@ adb -s "$serial" shell settings put system font_scale 1.0
 
 - On a fresh install, check that the first screen uses Simplified Chinese. Switch to English from the top-right sliders while disconnected. Restart and check the choice.
 - In portrait, confirm the live target, both device rows and the primary action are easy to find. At larger scales the step indicator can disappear to make space. The footer should stay put when the content scrolls.
-- Drag gain to 1.20×. A 20° turn should show a 24° target. Tap **Reset** and confirm that Natural at 0.75× gives a 15° target. Discard changes with the close icon or apply them using **Save settings**.
+- Drag gain to 1.20×. A 20° turn should show a 24° target. Tap **Reset** and confirm that Chest at 1.00× gives a 20° horizontal target and a 22° vertical target with the default tilt boost. Discard changes with the close icon or apply them using **Save settings**.
 - Check the camera cutout and navigation area with gesture and three-button navigation. In landscape, the preview moves left and the actions move right. The calibration arrow sits beside the instruction.
 - In the `managed` scenario, look for a visible timer, **Recenter** before starting and **Stop tracking** during tracking. Treat a timed-out motion stream as a failed run. Keep the trace on the test host and report only a summary.

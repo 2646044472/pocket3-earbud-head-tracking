@@ -6,5 +6,5 @@
             android:foregroundServiceType="connectedDevice"/>
         <service android:name=".AvdInput" android:exported="false" android:process=":x3input"/>
     </application>
-    <instrumentation android:name=".X3VirtualRun" android:targetPackage="dev.headbridge.pocket"/>
+    <instrumentation android:name="dev.headbridge.pocket.X3VirtualRun" android:targetPackage="dev.headbridge.pocket.local"/>
 </manifest>

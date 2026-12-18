@@ -12,11 +12,11 @@ from pathlib import Path
 
 from messages import PROBLEMS, decode, ui
 
-PKG = "dev.headbridge.pocket"
+PKG = "dev.headbridge.pocket.local"
 PROVIDER = "content://" + PKG + ".preparation"
 ROOT = "/data/local/tmp/sw-x3-070"
 FILES = ("pilot.jar", "run.sh", "watch.sh")
-CLEAN = "pilot.jar run.sh watch.sh result stop pid opened request close watching closed refused done"
+CLEAN = "pilot.jar run.sh watch.sh result stop pid renew opened request close watching closed refused done"
 PHONE = ui(
     "Setup requires a Xiaomi 15 Pro on Android API 37 with the primary user (user 0).",
     "适配的准备流程需要小米 15 Pro、Android API 37 和主用户（用户 0）",
@@ -49,7 +49,7 @@ elif {ENTER} 2>/dev/null;then
   bad=0
   for f in * .*;do
     case "$f" in .|..|'.*') continue;; esac
-    case "$f" in sw7|active|upload|pilot.jar|run.sh|watch.sh|pid|request|watching|opened|owned|refused|close|closed|result|stop|done|pending) ;; *) bad=1;; esac
+    case "$f" in sw7|active|upload|pilot.jar|run.sh|watch.sh|pid|renew|request|watching|opened|owned|refused|close|closed|result|stop|done|pending) ;; *) bad=1;; esac
     [ ! -L "$f" ] || bad=1
   done
   living=no
@@ -165,8 +165,8 @@ class Usb:
         if not m:
             raise Problem(
                 ui(
-                    "SuiWang did not reply. Check that the bundled version is installed.",
-                    "没有收到随望的状态回执，请检查是否装了本工具所带的版本",
+                    "Vela did not reply. Check that the bundled version is installed.",
+                    "没有收到 Vela 的状态回执，请检查是否装了本工具所带的版本",
                 )
             )
         return m[1]
@@ -180,7 +180,7 @@ class Usb:
             raise Problem(
                 ui(
                     "Expected a single APK installation. No changes were made.",
-                    "本机的随望安装路径不符合单一 APK 版本，未操作",
+                    "本机的 Vela 安装路径不符合单一 APK 版本，未操作",
                 )
             )
         sha = self.shell("sha256sum " + shlex.quote(m[1])).split(" ", 1)[0]
@@ -209,7 +209,7 @@ class Usb:
         expected = digest(apk)
         if self.apk_digest() == expected:
             self.message(
-                ui("SuiWang 0.7.1 is up to date.", "已是随望 0.7.1，无需重复安装。")
+                ui("Vela 0.7.7 is up to date.", "已是 Vela 0.7.7，无需重复安装。")
             )
             return
         if self.state() not in {"absent", "finished", "partial"}:
@@ -221,8 +221,8 @@ class Usb:
             )
         self.message(
             ui(
-                "Updating SuiWang. Watch the phone for an installation prompt.",
-                "正在更新随望，请留意手机的安装确认。",
+                "Updating Vela. Watch the phone for an installation prompt.",
+                "正在更新 Vela，请留意手机的安装确认。",
             ),
             flush=True,
         )
@@ -240,7 +240,7 @@ class Usb:
         self.message(ui("Verified the APK on your phone.", "安装包已在手机上核对。"))
 
     def show(self, recover=False):
-        self.shell(f"am start -W -n {PKG}/.MainActivity --ez setup true", secs=24)
+        self.shell(f"am start -W -n {PKG}/dev.headbridge.pocket.MainActivity --ez setup true", secs=24)
         limit = time.monotonic() + 55
         prompted = False
         while time.monotonic() < limit:
@@ -259,15 +259,15 @@ class Usb:
             elif state == "inuse":
                 raise Problem(
                     ui(
-                        "End the preview and disconnect the camera in SuiWang, then return to the home screen.",
-                        "请在随望中结束预览并断开相机，再回到首页准备",
+                        "End the preview and disconnect the camera in Vela, then return to the home screen.",
+                        "请在Vela中结束预览并断开相机，再回到首页准备",
                     )
                 )
             if not prompted:
                 self.message(
                     ui(
-                        "Unlock the phone, keep SuiWang visible and allow Nearby devices when prompted.",
-                        "请解锁并保持随望在前台，按提示允许「附近设备」。",
+                        "Unlock the phone, keep Vela visible and allow Nearby devices when prompted.",
+                        "请解锁并保持Vela在前台，按提示允许「附近设备」。",
                     ),
                     flush=True,
                 )

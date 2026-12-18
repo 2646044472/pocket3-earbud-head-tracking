@@ -8,9 +8,13 @@ import kotlin.math.sqrt
 /** Only counters and the last sample are held in memory. No motion history
  * or device identity is persisted or exported. A feedback sample is counted
  * once, irrespective of how many controller ticks used it. */
-internal class TrackingStats(private val start:Long,private val profile:Response,private val gain:Double){
+internal class TrackingStats(private val start:Long,private val profile:Response,private val gain:Double,private val boost:Boolean=false){
     private var lastTick=start
     private var lastFeedback=0L
+    private var waiting=false
+    private var recovered=0
+    private var beyond=false
+    private var returns=0
     private var count=0L
     private var observations=0L
     private var totalInputAge=0L
@@ -24,8 +28,12 @@ internal class TrackingStats(private val start:Long,private val profile:Response
     private var finished=0L
     private var note=""
 
-    fun update(now:Long,input:Long,feedback:Long,want:Angles,actual:Angles){
+    fun update(now:Long,input:Long,feedback:Long,want:Angles,actual:Angles,waitingForSample:Boolean=false,recovering:Boolean=false){
         if(finished!=0L || now<lastTick || input>now || feedback>now)return
+        if(beyond && !recovering && !waitingForSample)returns++
+        if(!waitingForSample)beyond=recovering
+        if(waiting && !waitingForSample)recovered++
+        waiting=waitingForSample
         maxGap=maxOf(maxGap,now-lastTick)
         lastTick=now
         count++
@@ -53,9 +61,9 @@ internal class TrackingStats(private val start:Long,private val profile:Response
         note=when(reason){
             words.stoppedAtPosition,words.notificationStop->words.manualStop
             words.leftScreen,words.screenOff,words.appClosed,words.controlEnded->words.exitStop
-            words.inputDisconnected,words.motionInterrupted,words.motionLost,words.resetMotion->words.motionStop
-            words.movementUnexpected,words.outsideLimits,words.blocked,words.angleJump->words.movementStop
-            words.controlStalled,words.feedbackExpired,words.feedbackLost->words.feedbackStop
+            words.inputDisconnected,words.motionInterrupted,words.motionLost,words.resetMotion,
+            words.panUnexpected,words.tiltUnexpected,words.outsideLimits,words.outsideRange,
+            words.mountLost,words.blocked,words.angleJump,words.controlStalled,words.feedbackExpired,words.feedbackLost->reason
             words.setupEnded->words.timerStop
             else->words.sessionStop
         }
@@ -64,11 +72,18 @@ internal class TrackingStats(private val start:Long,private val profile:Response
     fun summary(now:Long):String=buildString {
         val end=if(finished==0L)now else finished
         appendLine(String.format(Locale.ROOT,words.trackingInfo,profile.caption,gain,(end-start).coerceAtLeast(0)*1e-9))
+        if(profile==Response.CHEST){
+            val ratio=String.format(Locale.ROOT,"%.2f×",tiltGain(gain,profile,boost))
+            appendLine(if(words.english)"Tilt $ratio  ·  Back in frame $returns times"
+                else "俯仰 $ratio  ·  边缘回追 $returns 次")
+        }
         if(count>0){
             appendLine(String.format(Locale.ROOT,words.averageAge,totalInputAge*1.0/count/MS))
             appendLine(words.controlGap+(maxGap/MS)+" ms")
         }
         if(observations>=2)appendLine(words.cameraGap+(maxCamGap/MS)+" ms")
+        if(profile==Response.CHEST)appendLine(if(words.english)"Brief signal gaps recovered: $recovered"
+            else "短时掉帧后继续跟随 $recovered 次")
         if(samples>=6L){
             appendLine(String.format(Locale.ROOT,
                 words.rmsError,sqrt(x2/samples),sqrt(y2/samples)))

@@ -46,7 +46,7 @@ NAMES = {
     "prepare": ui("Prepare Enco X3", "准备 Enco X3"),
     "recover": ui("Check & restore", "核对与恢复"),
     "end": ui("End & restore", "结束并恢复"),
-    "install": ui("Update SuiWang", "更新随望"),
+    "install": ui("Update Vela", "更新Vela"),
 }
 
 
@@ -107,7 +107,7 @@ class Panel:
         self.minutes = 20
         self.busy = False
         self.alive = True
-        win.set_title(ui("SuiWang Setup", "随望准备"))
+        win.set_title(ui("Vela Setup", "Vela准备"))
         win.set_name("sw7")
         win.set_default_size(590, 640)
         win.connect("destroy", self.destroy)
@@ -130,7 +130,7 @@ class Panel:
         picture = icon()
         win.set_icon(picture)
         add(header, Gtk.Image.new_from_pixbuf(picture))
-        add(header, label(ui("SuiWang Setup", "随望准备"), "title"), True)
+        add(header, label(ui("Vela Setup", "Vela准备"), "title"), True)
         add(header, label("Enco X3    ×    Pocket 3", "dim"))
         self.pages = add(top, Gtk.Stack(), True)
         self.pages.set_homogeneous(False)
@@ -152,16 +152,16 @@ class Panel:
                 "02",
                 ui("Check playback settings", "确认播放设置"),
                 ui(
-                    "Select LHDC v5 and turn off phone spatial audio. In HeyMelody, keep head tracking on, turn off Hi-Res and game mode, then close HeyMelody.",
-                    "小米选 LHDC v5，关闭手机空间音频。欢律保留头部跟踪，关闭 Hi-Res 和游戏模式，再退出欢律。",
+                    "Turn off phone spatial audio and select X3 for media. Keep AAC or LHDC and your preferred earbud effects. HeyMelody can stay open.",
+                    "媒体输出选 X3，关闭手机全局空间音频。AAC 和 LHDC 均可，Hi-Res 和耳机音效按喜好设置。欢律可留后台。",
                 ),
             ),
             (
                 "03",
-                ui("Calibrate on your phone", "在手机上校准"),
+                ui("Confirm motion", "确认头姿"),
                 ui(
-                    "Once ready, unplug USB. Follow the turn and nod prompts, then connect the camera.",
-                    "准备完成后可以拔线。按提示转头、点头，再连接相机。",
+                    "Turn gently. Once motion is live you can unplug USB and reuse your saved calibration.",
+                    "轻轻转头，角度持续更新后可以拔线。已保存的精校可直接复用。",
                 ),
             ),
         ):
@@ -183,8 +183,8 @@ class Panel:
             self.home,
             label(
                 ui(
-                    "Avoid calls during setup. It briefly disconnects call audio and changes spatial audio and Hi-Res. Test mode may let other apps read head motion. SuiWang requests that access be turned off and checks your settings at the end.",
-                    "临时切换通话连接、空间处理和 Hi-Res，期间请勿通话。按需限时开放头姿测试，其他应用也可能读到头部运动。结束时请求收回并核对恢复。",
+                    "Setup may briefly interrupt calls. Temporary motion access may let other apps read head motion. Tap End & restore after use.",
+                    "仅在需要时短暂切换耳机通话。临时开放头姿期间，其他应用也可能读取。用完请点「结束并恢复」。",
                 ),
                 "small",
                 True,
@@ -194,7 +194,7 @@ class Panel:
         self.start = add(
             self.home,
             button(
-                ui("Update app & start setup", "更新随望并开始准备"),
+                ui("Update app & start setup", "更新Vela并开始准备"),
                 lambda: self.run("prepare"),
                 "prime",
             ),
@@ -210,7 +210,7 @@ class Panel:
                 True,
             )
         more = add(self.home, box(False, 6))
-        add(more, label(ui("0.7.1   ·   USB", "0.7.1   ·   本机 USB"), "small"), True)
+        add(more, label(ui("0.7.7   ·   USB", "0.7.7   ·   本机 USB"), "small"), True)
         add(
             more,
             button(
@@ -280,8 +280,8 @@ class Panel:
         )
         self.line(
             ui(
-                "Turn off phone spatial audio first. Setup will verify LHDC and leave the codec and pairing unchanged.",
-                "请先关闭手机空间音频。工具会核对 LHDC，不更改编码和配对。",
+                "Turn off phone spatial audio first. The codec and pairing stay unchanged.",
+                "请先关闭手机空间音频。保持原来的蓝牙编码和配对。",
             )
         )
         self.line(
@@ -292,8 +292,8 @@ class Panel:
         )
         self.note.set_text(
             ui(
-                "Wear both earbuds and connect only to this phone. Avoid calls. SuiWang may be updated.",
-                "保持 X3 单连并戴好双耳。请暂时不要接打电话。需要时会更新随望。",
+                "Wear both earbuds and connect only to this phone. Avoid calls. Vela may be updated.",
+                "保持 X3 单连并戴好双耳。请暂时不要接打电话。需要时会更新Vela。",
             )
         )
         self.action(ui("Confirm restore", "确认恢复"), "recover")
@@ -395,12 +395,12 @@ class Panel:
             self.action(ui("Status", "当前状态"), "status")
         elif op == "prepare":
             self.headline.set_text(
-                ui("Ready to calibrate in SuiWang", "准备完成，回到随望校准")
+                ui("Ready to calibrate in Vela", "准备完成，回到Vela校准")
             )
             self.note.set_text(
                 ui(
                     "The phone is keeping time. Unplug USB. Use End & restore before putting the earbuds away.",
-                    "手机已独立计时，可以拔线。收盒前在随望中结束并恢复。",
+                    "手机已独立计时，可以拔线。收盒前在Vela中结束并恢复。",
                 )
             )
             self.action(ui("End & restore", "结束并恢复"), "end")

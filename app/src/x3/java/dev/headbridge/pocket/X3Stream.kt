@@ -8,11 +8,12 @@ import kotlin.math.*
  * Inputs come from the named TYPE_HEAD_TRACKER only. All public clocks here
  * use System.nanoTime; sensor timestamps are translated at the Android edge.
  */
-internal class X3Stream {
+internal class X3Stream(private var saved:X3Axes?=null) {
     enum class Event { ACCEPTED, DROPPED, RESET }
     private val head=HeadWindow()
     private var generation=1
     private var axes:X3Axes?=null
+    private var easyZero:Rotation?=null
     private var first:Head?=null
     private var changes=0
     private var segmentCount=0
@@ -39,7 +40,13 @@ internal class X3Stream {
     var calibration:X3Check.Result?=null
         private set
     val last get()=head.last
-    val centered get()=head.baseline!=null
+    val reference get()=easyZero?:head.baseline
+    val centered get()=reference!=null
+    fun anglesAt(at:Long):Angles? {
+        val ref=reference?:return null
+        val q=head.at(at)?:return null
+        return axes?.project(ref.inverse()*q)
+    }
     val centering get()=head.centering
     val calibrated get()=axes!=null
     val testing get()=checked!=null
@@ -47,7 +54,7 @@ internal class X3Stream {
     private var windowCount=0
     private var windowChanges=0
     val movingStream get()=windowCount>=10 && windowChanges>=3
-    // Re-prove actual movement after phone processing and HFP are restored.
+    // Require a second independent batch of changing samples.
     // Samples queued before the boundary cannot satisfy the second check.
     fun proveAfter(t:Long){
         windowStart=t
@@ -60,14 +67,21 @@ internal class X3Stream {
     fun hz(now:Long)=head.hz(now)
     fun age(now:Long):Long?=last?.let{(now-it.time)/MS}
     fun angles(now:Long):Angles? {
-        val ref=head.baseline?:return null
+        val ref=easyZero?:head.baseline?:return null
         if(!verified || !fresh(now))return null
         return (axes?:X3Axes.STANDARD).project(ref.inverse()*head.last!!.q)
+    }
+    fun centerInstant(now:Long):HeadWindow.Center {
+        if(!verified || testing || !fresh(now))return HeadWindow.Center.NO_INPUT
+        head.cancelCenter()
+        autoCenter=false
+        easyZero=last!!.q
+        return HeadWindow.Center.READY
     }
     fun center(now:Long):HeadWindow.Center {
         if(!verified || testing || !fresh(now))return HeadWindow.Center.NO_INPUT
         autoCenter=false
-        return head.requestCenter(now,true)
+        return head.requestCenter(now,true).also { if(it==HeadWindow.Center.READY)easyZero=null }
     }
     fun cancelCenter(){head.cancelCenter()}
     fun update(now:Long):HeadWindow.Center {
@@ -84,13 +98,13 @@ internal class X3Stream {
                 }
             }
         }
-        return head.checkCenter(now,true)
+        return head.checkCenter(now,true).also { if(it==HeadWindow.Center.READY)easyZero=null }
     }
-    fun beginCheck(now:Long):X3Check? {
+    fun beginCheck(now:Long,easy:EasyAngles?=null):X3Check? {
         if(testing || !live(now) || centering || !fresh(now))return null
         // Initial live packets can be steady. The check itself proves motion.
-        axes=null;calibration=null;autoCenter=false;settledFrom=null
-        return X3Check(now,generation).also{checked=it}
+        axes=null;calibration=null;easyZero=null;autoCenter=false;settledFrom=null
+        return X3Check(now,generation,easy).also{checked=it}
     }
     fun finish(check:X3Check,now:Long):X3Check.Result {
         if(check!==checked || !fresh(now) || !verified)check.abort()
@@ -98,20 +112,23 @@ internal class X3Stream {
         if(check===checked){
             checked=null
             calibration=result
-            axes=result.axes
-            autoCenter=true
-            if(ready(now) && head.center(now))autoCenter=false
+            if(result.ok && result.axes!=null)saved=result.axes
+            axes=if(verified && fresh(now))saved else null
+            easyZero=if(result.ok)check.easy?.neutral else null
+            autoCenter=easyZero==null
+            if(autoCenter && ready(now) && head.center(now))autoCenter=false
         }
         return result
     }
     fun cancelCheck(){
         checked?.abort()
         checked=null
+        if(verified)axes=saved
         autoCenter=true
     }
     fun cut() {
         if(head.last!=null)losses++
-        generation++;axes=null;calibration=null
+        generation++;axes=null;calibration=null;easyZero=null
         checked?.abort();checked=null
         head.reset();verified=false;first=null;before=null
         changes=0;segmentCount=0;autoCenter=true;settledFrom=null
@@ -160,6 +177,9 @@ internal class X3Stream {
         latencySum+=latency
         maxLatency=max(maxLatency,latency)
         if(segmentCount>=6 && stamp-origin.time>=120*MS && changes>=3 && distance>=2.0)verified=true
+        if(verified && !testing && axes==null && saved!=null){
+            axes=saved
+        }
         checked?.add(current)
         return if(reset)Event.RESET else Event.ACCEPTED
     }

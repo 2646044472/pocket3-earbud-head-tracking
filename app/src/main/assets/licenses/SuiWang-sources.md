@@ -1,9 +1,10 @@
-# SuiWang 0.7.1 references and licenses
+# Vela 0.7.7 references and licenses
 
-SuiWang is an independent project. It has no affiliation with OPPO, DJI, Xiaomi or the projects cited here.
+Vela builds on SuiWang and remains an independent project. It has no affiliation with OPPO, DJI, Xiaomi or the projects cited here.
 
 - Camera communication incorporates work from [Pocket3Direct-Android](https://github.com/brianmerchant/Pocket3Direct-Android/tree/f30c3642c8d8) and [Kaze for DJI](https://github.com/brianmerchant/Kaze-for-DJI/tree/341a35de1849). See the [Pocket3Direct license](LICENSE), [Kaze license](Kaze-MIT.txt) and [third-party notices](THIRD_PARTY_NOTICES.md) for the original MIT terms and attribution.
 - The [Android head tracker HID protocol](https://source.android.com/docs/core/interaction/sensors/head-tracker-hid-protocol) and [AOSP Bluetooth head tracker implementation](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/heads/main/system/bta/hh/bta_hh_headtracker.cc) informed report and UUID checks.
 - The earbud protocol work draws on [OppoPods](https://github.com/Leaf-lsgtky/OppoPods/blob/master/docs/HeyMelody_Bluetooth_Protocol_Notes.md), [EncoDeck](https://github.com/TIANLI0/EncoDeck/blob/main/docs/PROTOCOL_FINDINGS.md), replies from a paired device and a [study of the Enco X3 HID descriptor](https://github.com/GreenTeodoro839/OPPOEarPhoneForHyperOS/blob/main/.research/firmware-analysis/22_headtracker_hid.md). The project includes no vendor firmware, proprietary OPPO software or pairing records.
-- The optional Xiaomi 15 Pro USB preparation tool is provided separately in the repository. The Android release reads local head-tracker events and excludes the debug fixtures, recorded motion and third-party account data.
+- Phone and USB setup use the same Xiaomi 15 Pro helper. The phone path uses the [Shizuku API and provider](https://github.com/RikkaApps/Shizuku-API) 13.1.5, under the [MIT License](LICENSES/Shizuku-API-MIT.txt). The Android release reads local head-tracker events and excludes the debug fixtures, recorded motion and third-party account data.
 - The [nearby Wi-Fi permissions guide](https://developer.android.com/develop/connectivity/wifi/wifi-permissions) and [local network access documentation](https://developer.android.com/privacy-and-security/local-network-permission) informed platform compatibility checks.
+- The optional front camera calibration feature uses [ML Kit Face Detection](https://developers.google.com/ml-kit/vision/face-detection/android) 16.1.7 under the [ML Kit terms](https://developers.google.com/ml-kit/terms). Face angles are estimated on device.

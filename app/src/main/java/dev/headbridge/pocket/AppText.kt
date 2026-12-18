@@ -9,7 +9,7 @@ internal class AppText(val english: Boolean) {
     private fun text(zh: String, en: String) = if (english) en else zh
 
     // Home
-    val appName = text("随望", "SuiWang")
+    val appName = text("Vela", "Vela")
     val helpLabel = text("使用帮助", "Help")
     val settingsTitle = text("跟随设置", "Tracking settings")
     val preview = text("跟随预览", "Preview")
@@ -38,47 +38,47 @@ internal class AppText(val english: Boolean) {
     val waitingAngles = text("等待角度", "Waiting for data")
     val offline = text("未连接", "Disconnected")
     val liveAngles = text("实时角度", "Live angles")
-    val backgroundOn = text("允许后台", "Background on")
+    val backgroundOn = text("口袋模式", "Pocket mode")
     val foregroundOnly = text("仅前台", "Foreground only")
     fun timer(time: String) =
         if (english) "$time left   ·   End & restore   ›" else "剩余 $time   ·   结束并恢复   ›"
 
     // Permissions and earbud setup
-    val keepOpen = text("请让随望保持在前台", "Keep SuiWang open.")
+    val keepOpen = text("请让 Vela 保持在前台", "Keep Vela open.")
     val permissionTitle = text("需要设备权限", "Device access required")
     val permissionDetail = text(
-        "允许「附近设备」后，随望才能识别耳机、连接相机。使用后台跟随时，还需要通知权限，方便随时停止。",
+        "允许「附近设备」后，Vela 才能识别耳机、连接相机。使用后台跟随时，还需要通知权限，方便随时停止。",
         "Allow Nearby devices to detect your earbuds and connect to Pocket 3. To stop background tracking from a notification, also allow notifications."
     )
     val permissionButton = text("应用权限设置", "Open app settings")
     val stopFirst = text("请先停止跟随", "Stop tracking first.")
     val lastSessionTitle = text("请核对上次的设置", "Check the last session")
     val lastSessionDetail = text(
-        "上次结束时没有收到完整的恢复确认。请连接电脑，在随望准备工具里选择「核对与恢复」。确认前先别切换耳机音效。",
-        "The phone did not confirm that settings were restored. Reconnect it to your computer and select Check & restore in SuiWang Setup. Leave sound settings unchanged until you check."
+        "上次结束时未能确认临时权限已收回。请用 USB 连接电脑，在 Vela 准备工具中查看状态。",
+        "The last session could not confirm cleanup. Connect via USB and check Status in Vela Setup."
     )
     val ok = text("知道了", "Got it")
     val earbudsTitle = text("连接准备", "Set up your earbuds")
     val earbudsFit = text(
-        "戴好双耳，只连接这台小米。选择 LHDC，把媒体输出切到 Enco X3。",
-        "Wear both earbuds and connect them only to your Xiaomi phone. Select LHDC in Bluetooth settings and play audio through the X3."
+        "戴好双耳，把媒体输出切到 X3。可用 AAC 或 LHDC，欢律可以留在后台。",
+        "Wear both earbuds and select X3 for media. AAC and LHDC work. HeyMelody can stay open."
     )
     val firstSetup = text(
-        "用 USB 连接电脑，打开「随望准备」。等电脑提示就绪后再拔线。",
-        "If motion is unavailable after pairing or reconnecting, use SuiWang Setup on your computer over USB. Wait until it says you can unplug."
+        "点「手机准备」，授权 Shizuku。手机重启后需重新启动服务，也可以用电脑 USB 准备。",
+        "Use Phone setup with Shizuku. Restart the service after a reboot or use USB setup."
     )
     val temporaryEffects = text(
-        "准备期间会暂时关闭耳机空间音频。结束后等设置恢复，再收起耳机。",
-        "Setup temporarily turns off spatial audio on the earbuds. Keep them connected until the app confirms that settings are restored."
+        "仅在需要时短暂切换通话。临时开放头姿期间，其他应用也可能读取。用完请点「结束并恢复」。",
+        "Setup may briefly interrupt call audio and make motion available to other apps. Tap End & restore after use."
     )
-    val stopForSetup = text("停止读取，改用电脑准备", "Stop reading for USB setup")
+    val stopForSetup = text("停止读取，重新准备", "Stop reading and set up again")
     val retryMotion = text("重试读取", "Retry motion input")
     val readMotion = text("直接读取头姿", "Read live motion")
     val bluetoothSettings = text("打开蓝牙设置", "Bluetooth settings")
     val endRestore = text("结束并恢复", "End & restore")
     val head = text("头部", "Head")
     val estimate = text("预估", "Est.")
-    val faceForAngles = text("正视并停稳后显示头部角度", "Face forward and hold still to see your angles.")
+    val faceForAngles = text("点回正，选择当前方向为中心", "Face forward and tap Recenter.")
     fun headAngles(prefix: String, panAngle: String, tiltAngle: String) =
         if (english) "$prefix  ·  Pan $panAngle    Tilt $tiltAngle" else "$prefix  ·  水平 $panAngle    俯仰 $tiltAngle"
     val silentOn = text(
@@ -95,33 +95,33 @@ internal class AppText(val english: Boolean) {
     // Help and controls
     val endTitle = text("结束并恢复设置？", "End this session?")
     val endDetails = text(
-        "将停止跟随、断开相机并恢复准备前的设置。请让耳机保持连接，收到恢复确认后再收盒。",
-        "This stops motion input, disconnects the camera and restores the settings used before setup. Keep the earbuds connected and out of the case until restoration finishes."
+        "停止跟随、断开相机并收回本次临时开放的头姿权限。耳机音质和音效保持不变。",
+        "Stop tracking, disconnect the camera and close any temporary motion access. Sound settings stay unchanged."
     )
-    val helpTitle = text("使用随望", "Using SuiWang")
+    val helpTitle = text("使用 Vela", "Using Vela")
     val helpEarbuds = text("1   连接 Enco X3", "1   Connect Enco X3")
     val helpEarbudsBody = text(
-        "只连接小米，选择 LHDC，先试「直接读取头姿」。没有实时角度时，再用电脑上的「随望准备」。",
-        "Connect the earbuds only to your Xiaomi phone and select LHDC. Try Read live motion first. If you get no data, run SuiWang Setup on your computer over USB."
+        "戴好双耳，X3 只连手机，关闭手机全局空间音频。AAC 和 LHDC 都可以，Hi-Res 和耳机空间音效按喜好设置，欢律可留在后台。点「准备」，轻轻转头即可。",
+        "Wear both earbuds and connect X3 only to this phone. Turn off phone spatial audio. Keep AAC or LHDC, Hi-Res and earbud effects as you like. HeyMelody can stay open. Tap setup and turn gently."
     )
     val helpCalibrate = text("2   校准方向", "2   Calibrate")
     val helpCalibrateBody = text(
-        "戴好双耳并保持播放。跟随提示转头、抬头、低头。需要重新选正前方时，停稳后点「回正」。",
-        "Wear both earbuds and keep audio playing. Follow the prompts to turn, look up and look down. To set a new center later, face forward, hold still and tap Recenter."
+        "点「Enco X3 → 前摄精校」。固定手机，正视、右转、抬头、左转、低头。成功后会记住方向，以后只需按需回正。",
+        "Tap Enco X3 for precision calibration. Look ahead, right, up, left and down. Recenter as needed."
     )
     val helpCamera = text("3   连接 Pocket 3", "3   Connect Pocket 3")
     val helpCameraBody = text(
-        "打开相机并选择跟随模式。退出其他相机控制软件，在随望中选自己的相机，确认配对和加入 Wi-Fi。",
-        "Power on the camera and select Follow mode. Close other camera apps. Select your camera in SuiWang, confirm pairing and join its Wi-Fi network."
+        "选择跟随模式，关闭智能跟随，松开摇杆。退出其他相机控制软件，在 Vela 中选自己的相机，确认配对并加入 Wi-Fi。",
+        "Power on the camera and select Follow mode. Close other camera apps. Select your camera in Vela, confirm pairing and join its Wi-Fi network."
     )
     val helpStart = text("4   开始跟随", "4   Start tracking")
     val helpStartBody = text(
-        "绿点是镜头目标，金环是相机反馈。锁屏或数据中断会停止跟随。重连后需手动开始。",
-        "The green dot shows the target. The gold ring shows the camera position relative to the start. Tracking stops if you lock the screen or lose motion data. Start it again manually after reconnecting."
+        "绿点是目标，金环是相机反馈。口袋模式支持锁屏。胸挂时相机短暂断流会暂停并重连，X3 连续在线且原零点通过核对才会续跟。耳机重置后请回正，手动停止后不会自动重启。",
+        "Green is the target, gold is camera feedback. Pocket mode works on lock. Chest mode pauses on signal loss and resumes only after a short camera gap with continuous X3 motion and a verified center. Recenter after an X3 reset. Manual stops stay stopped."
     )
     val helpEnd = text(
-        "用过电脑准备时，请先点「结束并恢复」再收起耳机。\n随望 0.7.1   ·   仅使用耳机头姿",
-        "If you used USB setup, tap Enco X3 and choose End & restore before putting the earbuds away.\nSuiWang 0.7.1   ·   Earbud motion only"
+        "外出使用完，请先点「结束并恢复」再收起耳机。\nVela   ·   胸挂时用相机补偿转身",
+        "When finished, tap Enco X3 and choose End & restore before putting the earbuds away.\nVela   ·   Camera-based turn compensation"
     )
     val viewSummary = text("查看本次记录", "View session report")
     val summaryTitle = text("本次记录", "Session report")
@@ -133,16 +133,20 @@ internal class AppText(val english: Boolean) {
     val settingsBusy = text("请先停止跟随再调整", "Stop tracking before changing settings.")
     val smoothHint = text("起停更柔和，适合慢速取景。", "Eases into motion for subtle framing.")
     val naturalHint = text("滤掉轻微抖动，转头时及时跟上。", "Smooths out small shakes during turns.")
-    val quickHint = text("随转随动，保留更多小幅动作。", "Responds quickly to small movements.")
+    val mountWaiting = text("等待机身方向，若持续无信号可改用灵敏档","Waiting for handle heading. Use Quick if unsupported.")
+    val mountLost = text("机身方向中断，请面朝前方点回正","Handle heading lost. Face forward and recenter.")
+    val chest = text("胸挂","Chest")
+    val chestHint = text("从 X3 转角扣除 Pocket 3 的转身角度。侧看保留，手机可换位置。","Subtracts handle rotation from earbud pan. Phone orientation is ignored.")
+    val quickHint = text("旅行扫景时加快转动，接近目标时减速。1.00× 等角度，1.20× 放大转幅。", "Accelerates for fast pans and brakes near the target. 1.00× matches head angle.")
     val response = text("响应", "Response")
     val gain = text("跟随倍率", "Tracking gain")
-    val angleLimits = text("镜头目标范围  ·  水平 ±30°，俯仰 ±17°", "Target limits · Pan ±30°  /  Tilt ±17°")
+    val angleLimits = text("水平 / 俯仰上限\n胸挂 ±43° / ±40°　灵敏 ±60° / ±34°\n自然、柔和 ±30° / ±17°", "Pan / tilt limits\nChest ±43° / ±40° · Quick ±60° / ±34°\nOthers ±30° / ±17°")
     val invertPan = text("水平反向", "Reverse pan")
     val invertTilt = text("俯仰反向", "Reverse tilt")
-    val backgroundOption = text("允许后台跟随", "Allow background tracking")
+    val backgroundOption = text("口袋模式 · 锁屏继续跟随", "Pocket mode · continue on lock")
     val backgroundHint = text(
-        "切换应用后继续跟随，可从通知栏停止。锁屏即停。",
-        "Switch apps while tracking. Use the notification to stop. Locking the screen always stops tracking."
+        "锁屏仍会转动云台。请开启通知，随时点停止。仅在跟随时保持设备唤醒。",
+        "Tracking stays active on lock. Use the notification to stop."
     )
     val save = text("保存设置", "Save settings")
 
@@ -153,8 +157,8 @@ internal class AppText(val english: Boolean) {
         "Allow about 15 seconds. Move about 15° and hold until the next prompt. Look at the same point each time you face forward."
     )
     val cueCaution = text(
-        "校准不会带动相机。耳机重连后需重新校准。",
-        "The camera stays still during calibration. Recalibrate after reconnecting."
+        "方向和角度差已保存。下次自动沿用，需要时再点回正。",
+        "Saved the axes and angle differences. Recenter as needed."
     )
     val beginCalibration = text("开始校准", "Start calibration")
     val stableFirst = text("请先稳定输入", "Wait for stable motion data.")
@@ -163,8 +167,8 @@ internal class AppText(val english: Boolean) {
     val centerCue = text("看正前方的固定点", "Look at a point straight ahead")
     val moveCue = text("轻转约 15°，然后停住", "Move about 15°, then hold")
     val calibrationLost = text(
-        "校准后头姿中断。请保持播放，等角度恢复后重新校准。",
-        "Motion stopped after calibration. Keep audio playing and calibrate again once the readings resume."
+        "头姿中断。已保存的精校仍在，角度恢复后请面朝前方点回正。",
+        "Motion interrupted. Your saved calibration is kept. Face forward and recenter when motion returns."
     )
     val calibrationNext = text("先在预览里试试转头、点头。相机需要手动启动。", "Face forward and check the preview before starting.")
     val backToPreview = text("回到预览", "Back to preview")
@@ -173,7 +177,7 @@ internal class AppText(val english: Boolean) {
     val waitingFeedback = text("等待反馈", "Waiting for feedback")
     val scanning = text("正在搜索附近的 Pocket 3…", "Looking for a nearby Pocket 3…")
     val cameraInstructions = text(
-        "打开相机，选择跟随模式。配对时请留意相机屏幕。",
+        "相机选择跟随模式，关闭智能跟随，松开摇杆。配对时请看相机屏幕。",
         "Power on the camera and select Follow mode. Watch its screen for a pairing request."
     )
     val scanAgain = text("重新搜索", "Search again")
@@ -188,16 +192,16 @@ internal class AppText(val english: Boolean) {
     )
     val connect = text("连接", "Connect")
     val waitForCamera = text(
-        "正视前方，等待角度和相机反馈稳定",
+        "等待最新头姿和相机反馈",
         "Face forward and wait for stable motion and camera feedback."
     )
     val confirmStartBody = text(
-        "面向正前方，确认云台周围没有遮挡。当前头部方向和镜头位置将作为中心。",
-        "Face forward. Your current head and camera positions will define the center. Make sure the gimbal has room to move."
+        "沿用上次回正的方向。镜头将按预览角度从当前位置转动，请给云台留出空间。",
+        "The current preview offset will apply immediately from the camera position. Allow room for movement."
     )
     val backgroundStart = text(
-        "切到后台后继续跟随，可从通知栏停止。锁屏即停。",
-        "Tracking continues in the background. Stop from the notification or lock the screen."
+        "口袋模式已开启，锁屏后会继续转动。可从通知栏停止。",
+        "Tracking continues on lock. Stop from the notification."
     )
     val foregroundStart = text("仅在前台跟随，切换应用或锁屏即停。", "Tracking stops when you switch apps or lock the screen.")
     val invertedNotice = text("已启用方向反转，请先小幅试转。", "An axis is reversed. Test with a small movement first.")
@@ -206,8 +210,8 @@ internal class AppText(val english: Boolean) {
     // Live status and session guidance
     val inputIdle = text("连接后读取实时头姿", "Connect to read head motion")
     val cameraIdle = text("蓝牙配对与 Wi-Fi 连接", "Pair via Bluetooth and Wi-Fi")
-    val checkingEarbuds = text("正在核对耳机设置", "Checking earbud settings")
-    val reconnecting = text("重连中  ·  LHDC", "Reconnecting  ·  LHDC")
+    val checkingEarbuds = text("正在接入运动通道", "Connecting motion input")
+    val reconnecting = text("耳机重连中", "Reconnecting X3")
     val validatingMotion = text("已收到角度，正在复核", "Verifying motion data")
     val subscribing = text("正在接入头姿", "Starting motion input")
     val ending = text("正在结束", "Ending session")
@@ -216,27 +220,27 @@ internal class AppText(val english: Boolean) {
     val waitingFresh = text("已连接，等待新角度", "Waiting for fresh data")
     val motionOff = text("未开始读取", "Motion input off")
     val cameraLive = text("已连接  ·  反馈正常", "Connected  ·  Live feedback")
-    val lockStops = text("切换应用可继续，锁屏即停", "Tracking stops when the screen locks.")
+    val lockStops = text("口袋模式 · 锁屏继续，通知栏可停止", "Tracking stays on when locked. Use the notification to stop.")
     val leavingStops = text("离开此页会停止跟随", "Stay on this screen to keep tracking.")
     val enablingBackground = text("正在启动后台跟随", "Starting background tracking…")
-    val checkingFresh = text("正在核对新角度，请保持正视", "Face forward while we check for new samples.")
-    val centerGuide = text("正视前方，停稳后自动回正", "Face forward and hold still to recenter.")
-    val verifyPrevious = text("请用电脑核对上次的恢复结果", "Check the last session in SuiWang Setup.")
+    val checkingFresh = text("正在核对头姿和云台反馈", "Face forward while we check for new samples.")
+    val centerGuide = text("当前方向停稳后自动定为中心", "Face forward and hold still to recenter.")
+    val verifyPrevious = text("请用电脑核对上次的恢复结果", "Check the last session in Vela Setup.")
     val wearFirst = text("戴好双耳，把音频切到 Enco X3", "Wear both earbuds and play audio through the X3.")
     val keepPlaying = text("请保持播放，或开启静音音轨", "Keep audio playing or use the silent track.")
     val firstInput = text("等待第一组耳机角度", "Waiting for the first earbud samples…")
     val turnGently = text("轻轻转头，再看向正前方", "Turn your head slightly, then face forward.")
-    val autoCenter = text("请正视前方，停稳后自动回正", "Face forward and hold still to center automatically.")
+    val autoCenter = text("停稳后自动定中心，也可点「回正」", "Face forward and hold still to center automatically.")
     val previewFirst = text("可以先试转头，再校准水平和俯仰", "Calibrate to match your turns and nods.")
-    val readyToPair = text("校准通过，可以先试转头和点头", "Calibrated. Try turning and nodding in preview.")
-    val faceForward = text("正视前方，保持头部稳定", "Face forward and hold still.")
-    val readyToStart = text("准备就绪，请给云台留出转动空间", "Ready. Make sure the gimbal has room to move.")
+    val readyToPair = text("已校准，打开 Pocket 3 即可连接", "Calibrated. Try turning and nodding in preview.")
+    val faceForward = text("等待新的头姿数据", "Waiting for fresh motion.")
+    val readyToStart = text("准备就绪，给云台留空即可开始", "Ready. Make sure the gimbal has room to move.")
 
     // Connection and stop messages
     val screenOff = text("已锁屏，跟随已停", "Screen locked. Tracking stopped.")
     val leftScreen = text("已离开控制页", "Left the tracking screen.")
     val holdStill = text("请停稳", "Hold still")
-    val resetMotion = text("角度已重置，请重新校准", "Motion input reset. Recalibrate to continue.")
+    val resetMotion = text("头姿已重置，轻轻转头后点回正", "Motion reset. Turn gently, then recenter.")
     val waitingValid = text("等待有效角度", "Waiting for valid motion data")
     val noData = text("未读到角度，请检查播放", "No motion data. Check playback.")
     val setupEnded = text("准备会话已结束", "Setup session ended.")
@@ -285,8 +289,8 @@ internal class AppText(val english: Boolean) {
     val stopNotificationMissing = text("控制通知不可用，跟随已停", "Stop notification unavailable. Tracking stopped.")
     val notificationStop = text("已从通知停止", "Stopped from notification.")
     val notificationChannel = text("云台跟随", "Gimbal tracking")
-    val notificationTitle = text("随望 · 正在控制 Pocket 3", "SuiWang · Controlling Pocket 3")
-    val notificationBody = text("Enco X3 · 锁屏即停", "Enco X3 · Lock the screen to stop")
+    val notificationTitle = text("Vela · 正在控制 Pocket 3", "Vela · Controlling Pocket 3")
+    val notificationBody = text("Enco X3 · 锁屏继续跟随，使用下方停止", "Enco X3 · Tracking on lock. Use Stop.")
     val foregroundUnavailable = text("后台运行不可用，请使用前台模式", "Background service unavailable. Use foreground mode.")
     val appClosed = text("已关闭应用", "App closed.")
     val serviceEnded = text("后台服务已停止", "Background service stopped.")
@@ -355,9 +359,9 @@ internal class AppText(val english: Boolean) {
     val noValidData = text("尚未收到有效的 X3 角度", "No valid X3 motion data yet.")
     val checkingX3 = text("正在核对 X3 的音频和头姿通道", "Checking X3 audio and motion input…")
     val keepWearing = text("耳机正在重连，请保持双耳佩戴", "Keep both earbuds in while they reconnect.")
-    val provePrompt = text("通话服务已恢复，请轻轻转头复核", "Call audio restored. Turn gently to check motion.")
+    val provePrompt = text("正在确认角度持续更新", "Verifying fresh motion…")
     val checkPrompt = text("正在检查角度，请轻轻转头", "Turn gently to check motion input.")
-    val restoringEarbuds = text("正在恢复耳机设置", "Restoring earbud settings…")
+    val restoringEarbuds = text("正在结束头姿读取", "Closing motion input…")
     val unchanged = text("准备已取消，设置未更改", "Setup canceled. No settings changed.")
     val restoreVerified = text("已核对恢复结果", "Restoration confirmed.")
     val restorePending = text("恢复待确认，请接电脑核对", "Restoration unconfirmed. Check with your computer.")
@@ -371,16 +375,16 @@ internal class AppText(val english: Boolean) {
     val motionServiceUnavailable = text("无法连接耳机读取服务", "Could not connect to the motion service.")
     val checkEarbuds = text("请检查耳机连接", "Check the earbud connection.")
     val inputStartFailed = text("无法启动耳机读取，请重试", "Could not start motion input. Try again.")
-    val reconnected = text("耳机已重新连接，请重新校准", "Earbuds reconnected. Recalibrate to continue.")
+    val reconnected = text("耳机已重连，轻轻转头后点回正", "Earbuds reconnected. Turn gently, then recenter.")
     val audioDisconnected = text("X3 音频已断开", "X3 audio disconnected.")
     val switchAudio = text("请把蓝牙音频切到 Enco X3", "Switch Bluetooth audio to Enco X3.")
     val audioChanged = text("音频设备已切换", "Audio device changed.")
     val singlePair = text("请只连接这一副耳机", "Connect only this pair of earbuds.")
-    val sensorMissing = text("未找到 X3 头姿，请用电脑准备", "No X3 motion sensor. Use USB setup.")
+    val sensorMissing = text("未找到 X3 头姿，请用手机准备", "No X3 motion sensor. Try Phone setup.")
     val sensorChanged = text("耳机传感器已更新", "Earbud sensor updated.")
     val motionRestricted = text("手机未开放读取，请重新准备", "Motion access unavailable. Run setup again.")
     val awaitingMotion = text("已接入 X3，等待角度", "X3 connected. Waiting for motion.")
-    val allowNearby = text("请允许随望访问附近设备", "Allow SuiWang to access Nearby devices.")
+    val allowNearby = text("请允许 Vela 访问附近设备", "Allow Vela to access Nearby devices.")
     val reconnectEarbuds = text("耳机连接变化，请重新连接", "Earbud connection changed. Reconnect to continue.")
 
     // Tracking history
@@ -388,7 +392,8 @@ internal class AppText(val english: Boolean) {
     val exitStop = text("离开或锁屏", "App left foreground or screen locked")
     val motionLost = text("头姿中断，已停止", "Head motion lost. Tracking stopped.")
     val motionStop = text("耳机输入中断", "Earbud input interrupted")
-    val movementUnexpected = text("云台未按预期转动，已停止", "Gimbal did not move as expected. Tracking stopped.")
+    val panUnexpected = text("水平未按预期转动，已停。请检查遮挡和握持方向", "Pan did not respond as expected. Check clearance and grip.")
+    val tiltUnexpected = text("俯仰未按预期转动，已停。请检查上下活动空间", "Tilt did not respond as expected. Check vertical clearance.")
     val outsideLimits = text("云台超出跟随范围", "Gimbal outside tracking range.")
     val blocked = text("云台遇阻，已停止", "Gimbal blocked. Tracking stopped.")
     val angleJump = text("云台角度跳变，已停止", "Gimbal angle jumped. Tracking stopped.")
@@ -396,7 +401,7 @@ internal class AppText(val english: Boolean) {
     val controlStalled = text("刷新中断，已停止", "Control updates stalled. Tracking stopped.")
     val feedbackLost = text("云台反馈中断，已停止", "Gimbal feedback lost. Tracking stopped.")
     val feedbackStop = text("反馈或刷新中断", "Feedback or control interrupted")
-    val timerStop = text("准备计时结束", "Setup session ended")
+    val timerStop = text("准备会话结束", "Setup session ended")
     val sessionStop = text("本次跟随已停止", "Tracking stopped")
     val trackingInfo = text("%s · %.2f× · %.1f 秒", "%s · %.2f× · %.1f s")
     val averageAge = text("控制时头姿平均帧龄 %.1f ms", "Average sample age %.1f ms")

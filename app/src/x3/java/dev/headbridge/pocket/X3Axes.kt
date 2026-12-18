@@ -47,11 +47,24 @@ internal data class Axis3(val x:Double,val y:Double,val z:Double) {
  * change of basis, with no fitted scale or synthesized pitch. */
 internal class X3Axes private constructor(private val right:Axis3,private val up:Axis3) {
     private val forward=up cross right
+    fun compensate(t:Double):X3Axes {
+        val d=t.coerceIn(-.16,.16)
+        return X3Axes(right*cos(d)-up*sin(d),up*cos(d)+right*sin(d))
+    }
+    fun encode()=listOf(right.x,right.y,right.z,up.x,up.y,up.z).joinToString(",")
+
     fun project(delta:Rotation):Angles {
         val v=Axis3.of(delta)
         return Rotation(delta.w, v dot up, v dot forward, -(v dot right)).angles()
     }
     companion object {
+        fun decode(raw:String?):X3Axes?{
+            val v=raw?.split(",")?.map{it.toDoubleOrNull()?.takeIf(Double::isFinite)?:return null}?:return null
+            if(v.size!=6)return null
+            val a=Axis3(v[0],v[1],v[2]);val b=Axis3(v[3],v[4],v[5])
+            if(abs((a dot a)-1)>.001 || abs((b dot b)-1)>.001 || abs(a dot b)>.001)return null
+            return fit(a,b)
+        }
         val STANDARD=X3Axes(Axis3(0.0,0.0,-1.0),Axis3(1.0,0.0,0.0))
         fun fit(r:Axis3,p:Axis3):X3Axes? {
             val a=r.unit()?:return null
@@ -67,7 +80,7 @@ internal class X3Axes private constructor(private val right:Axis3,private val up
 
 /** Once started, each cue must actually be drawn in sequence. Only the
  * settled tail of each pose is integrated. No per-frame trace is retained. */
-internal class X3Check(val start:Long,private val generation:Int) {
+internal class X3Check(val start:Long,private val generation:Int,val easy:EasyAngles?=null) {
     companion object {
         val prompts get()=words.calibrationPrompts
         val short get()=words.calibrationSteps
@@ -116,15 +129,20 @@ internal class X3Check(val start:Long,private val generation:Int) {
             abort();return
         }
         if(h.time==last && count!=0)return
-        if(h.time-start>=total)return
+        if(easy==null && h.time-start>=total)return
         if(first<0)first=h.time
         count++
         maxGap=max(maxGap,h.time-last)
         last=h.time
+        if(easy!=null){easy.add(h);return}
         val t=h.time-start
         if(t%STEP>=STEP-HOLD)bins[(t/STEP).toInt()].add(h)
     }
     fun finish(now:Long):Result {
+        if(easy!=null){
+            val valid=!interrupted && count>=20 && now-last in 0 until HEAD_TTL && now-start<=120000*MS
+            return easy.result?.takeIf{valid}?:Result(words.retryCalibration,words.promptInterrupted)
+        }
         val time=last-first
         val hz=if(count>1 && time>0) (count-1)*1e9/time else 0.0
         val data=String.format(Locale.ROOT,words.cueStats,count,hz,maxGap/MS)

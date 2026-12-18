@@ -6,6 +6,7 @@ export PATH=/system/bin:/system/xbin
 [ "$PWD" = /data/local/tmp/sw-x3-070 ] && [ ! -L "$PWD" ] || exit 1
 [ -f sw7 ] && [ ! -L sw7 ] && [ "$(cat sw7)" = SW7 ] || exit 1
 case "$1" in
+    start0) seconds=manual ;;
     start10) seconds=600 ;;
     start20) seconds=1200 ;;
     start60) seconds=3600 ;;
@@ -37,13 +38,13 @@ finish() {
   fi
   # Keep a small anonymous result, including any unverified recovery.
   # Remove each of our known artifacts. Never recursively delete a directory.
-  rm -f pilot.jar watch.sh run.sh pid request watching opened stop close refused closed
+  rm -f pilot.jar watch.sh run.sh pid renew request watching opened stop close refused closed
   rmdir active 2>/dev/null || :
   : > "done"
 }
 trap finish EXIT
 trap 'if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || :; fi; exit 1' INT TERM
-if [ "$seconds" -gt 0 ] || [ -e owned ];then
+if [ "$seconds" = manual ] || [ "$seconds" -gt 0 ] || [ -e owned ];then
   sh watch.sh "$seconds" </dev/null >/dev/null 2>&1 &
   guard=$!
   echo "$guard" >> pid
@@ -58,7 +59,13 @@ if [ "$seconds" -gt 0 ] || [ -e owned ];then
   done
 fi
 export CLASSPATH="$PWD/pilot.jar"
-timeout -k 5 "$((seconds+120))" app_process /system/bin Pilot "$1" </dev/null >> result 2>/dev/null &
+if [ "$seconds" = manual ]; then
+  # Preserve the private parent pipe across the shell's async stdin reset.
+  exec 3<&0
+  app_process /system/bin Pilot "$1" <&3 3<&- >> result &
+else
+  timeout -k 5 "$((seconds+120))" app_process /system/bin Pilot "$1" </dev/null >> result 2>/dev/null &
+fi
 child=$!
 echo "$child" >> pid
 wait "$child" || exit 4

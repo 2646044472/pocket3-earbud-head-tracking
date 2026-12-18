@@ -1,4 +1,4 @@
-"""Local Enco X3 setup for SuiWang 0.7.1. No network or background desktop service."""
+"""Local Enco X3 setup for Vela 0.7.7. No network or background desktop service."""
 
 import argparse
 import os
@@ -8,31 +8,29 @@ import zipfile
 from bridge import FILES, OCCUPIED, PENDING, Problem, Usb, digest
 from messages import ui
 
-VERSION = "0.7.1"
+VERSION = "0.7.7"
 TITLE = ui(
-    f"SuiWang Setup  {VERSION}   ·   Enco X3 × Pocket 3",
-    f"随望准备  {VERSION}   ·   Enco X3 × Pocket 3",
+    f"Vela Setup  {VERSION}   ·   Enco X3 × Pocket 3",
+    f"Vela准备  {VERSION}   ·   Enco X3 × Pocket 3",
 )
 INFO = ui(
-    """Unlock the Xiaomi 15 Pro and connect it to this computer over USB.
-Wear both earbuds and connect the X3 only to this phone. Choose LHDC v5
-and turn off global spatial audio. In HeyMelody, select head tracking,
-turn off Hi-Res and game mode, then close the app. Avoid calls during setup.""",
-    """请用 USB 接小米 15 Pro 并解锁，X3 只连小米，戴好双耳。
-手机选择 LHDC v5，保持全局空间音频关闭。欢律中使用头部跟踪，
-先关闭 Hi-Res 和游戏模式，再退出欢律。准备期间请暂时别接打电话。""",
+    """Unlock the Xiaomi 15 Pro and connect it over USB. Wear both earbuds,
+select the X3 as the only Bluetooth media output, and turn off phone spatial
+audio. AAC and LHDC both work. Keep your existing earbud sound settings.
+Leave Vela visible and avoid calls during setup.""",
+    """请用 USB 接小米 15 Pro 并解锁，戴好双耳，媒体输出只选 X3。
+关闭手机全局空间音频。AAC、LHDC 均可，保留原有耳机音效和 Hi-Res。
+欢律可留在后台。请让 Vela 保持在前台，准备期间暂时别接打电话。""",
 )
 CONSENT = ui(
-    """Setup briefly disconnects the headset call profile, changes earbud
-effects and Hi-Res, and plays a silent track. If the head tracker is hidden,
-a timed system test setting may let other apps on this phone read head motion.
-When the session ends, setup requests that access be closed, restores the
-initial settings and checks the result. The phone keeps time after USB is
-unplugged. Starting camera tracking always requires confirmation in SuiWang.""",
-    """准备会短暂断开耳机通话服务、切换耳机音效和 Hi-Res，并使用全零音轨。
-若系统当前隐藏头姿，工具会按需开启手机的限时头姿测试。期间其他应用
-也可能读到运动数据。结束时会请求收回开关、恢复原偏好并核对结果。
-拔 USB 后仍由手机计时。相机始终需要在随望里手动确认开始。""",
+    """Setup reuses the motion input when available. Reconnecting it may
+briefly interrupt call audio. Vela plays a silent track. Temporary head
+tracker access may allow other apps to read motion. Setup closes its own
+access window on exit. The phone keeps time after USB is unplugged.
+Starting camera tracking requires a separate tap in Vela.""",
+    """优先复用运动通道，缺失时可能短暂中断耳机通话。Vela 使用静音音轨。
+若手机隐藏头姿，工具按需临时开放读取，其他应用也可能读取头姿。
+结束时收回本次开放的权限。拔线后仍由手机计时，跟随需在 Vela 手动开始。""",
 )
 RECOVER = ui(
     """This restores fixed test settings. Hi-Res will be off, earbud head
@@ -41,7 +39,7 @@ audio is on, turn it off manually first. The codec, game mode and pairing
 are unchanged. Wear both earbuds, connect only to this phone and avoid calls.""",
     """此操作将把 X3 调整到固定的测试起点。目标为 Hi-Res 关、耳机头部跟踪开、
 通话连接正常、手机空间音频关。若手机全局音效已开启，请先手动关闭。
-不会更改 LHDC、游戏模式或配对。保持单连、双耳佩戴，暂时不要接打电话。""",
+不会更改蓝牙编码、游戏模式或配对。保持单连、双耳佩戴，暂时不要接打电话。""",
 )
 
 
@@ -58,8 +56,8 @@ def package():
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         raise Problem(
             ui(
-                "Package verification failed. Rebuild SuiWang Setup from the complete source.",
-                "文件校验失败，请重新使用完整的随望准备工具",
+                "Package verification failed. Rebuild Vela Setup from the complete source.",
+                "文件校验失败，请重新使用完整的Vela准备工具",
             )
         ) from None
 
@@ -67,8 +65,8 @@ def package():
 def choice():
     print(
         ui(
-            "\n  1    Update SuiWang and prepare the X3 (20 min)",
-            "\n  1    更新随望并准备 X3（20 分钟）",
+            "\n  1    Update Vela and prepare the X3 (20 min)",
+            "\n  1    更新 Vela 并准备 X3（20 分钟）",
         )
     )
     print(ui("  2    Check earbuds (read-only)", "  2    检查耳机（只读）"))
@@ -80,7 +78,7 @@ def choice():
             "  5    核对与恢复到测试起点",
         )
     )
-    print(ui("  6    Install or update SuiWang only", "  6    仅安装或更新随望"))
+    print(ui("  6    Install or update Vela only", "  6    仅安装或更新Vela"))
     print(
         ui(
             "  7    Prepare the X3 for 10 or 60 minutes",
@@ -117,7 +115,7 @@ def choice():
 
 def main():
     p = argparse.ArgumentParser(
-        prog=ui("SuiWang Setup", "随望准备"),
+        prog=ui("Vela Setup", "Vela准备"),
         description=TITLE,
         formatter_class=argparse.RawTextHelpFormatter,
         epilog=INFO + "\n\n" + CONSENT,
@@ -125,7 +123,7 @@ def main():
     p.add_argument("--version", action="version", version=VERSION)
     actions = p.add_mutually_exclusive_group()
     for op, help_text in (
-        ("install", ui("Install or update the app only", "仅安装或更新随望")),
+        ("install", ui("Install or update the app only", "仅安装或更新Vela")),
         (
             "check",
             ui(
@@ -240,8 +238,8 @@ def execute(operation, minutes, gui=False, message=print):
         print("\n" + (RECOVER if operation == "recover" else INFO + "\n\n" + CONSENT))
         print(
             ui(
-                "\nSuiWang will be updated if needed. App data will be preserved.",
-                "\n如有需要，会先更新本机上的随望，保留应用数据。",
+                "\nVela will be updated if needed. App data will be preserved.",
+                "\n如有需要，会先更新本机上的Vela，保留应用数据。",
             )
         )
         label = (
@@ -282,8 +280,8 @@ if __name__ == "__main__":
     except (KeyboardInterrupt, EOFError):
         print(
             ui(
-                "\nDesktop tool closed. The phone keeps time for active sessions. Use End & restore in SuiWang.",
-                "\n已退出电脑工具。已开始的会话仍由手机计时，请在随望中结束并恢复。",
+                "\nDesktop tool closed. The phone keeps time for active sessions. Use End & restore in Vela.",
+                "\n已退出电脑工具。已开始的会话仍由手机计时，请在Vela中结束并恢复。",
             )
         )
         sys.exit(130)

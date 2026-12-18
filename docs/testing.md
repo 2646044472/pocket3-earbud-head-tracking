@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Contributing](../CONTRIBUTING.md)
 
-No phone, earbuds or camera are needed for these checks. Only the last section starts an Android app, on a disposable emulator. All motion and camera data here are synthetic.
+No phone, earbuds or camera are needed for these checks. Only the last section starts an Android app, on a disposable emulator. It uses synthetic motion and camera data. One JVM test also checks three published Pocket 3 feedback samples from [OpenPocketCine #621](https://github.com/erik-sutton95/OpenPocketCine/issues/621#issuecomment-6557285559).
 
 For screen sizes, large fonts and orientation changes, see [Display checks](display.md).
 
@@ -13,28 +13,33 @@ Use the JDK and Android SDK in the [build instructions](../README.md). On Linux,
 ```sh
 ./gradlew :app:assembleDebug :app:testDebugUnitTest
 bash prepare/test.sh
-./gradlew :app:assembleRelease :app:lintDebug :app:lintRelease
+./gradlew :app:assembleRelease :app:testReleaseUnitTest :app:lintDebug :app:lintRelease
 ```
 
 | Test | What it checks |
 | --- | --- |
 | [Android unit tests](../app/src/test/java/dev/headbridge/pocket) | Rotation math, two-axis calibration, stale input, startup, camera packet handling, feedback and stop behavior |
+| [Moving chest mount](../app/src/test/java/dev/headbridge/pocket/ChestMotionTest.kt) | Body turns, native stabilization, holding a side glance, latency and return to center |
+| [Recovery](../app/src/test/java/dev/headbridge/pocket/ChestRecoveryTest.kt) | Inward-only recovery, per-axis limits, small nods, impact rejection and real stalls |
+| [Handle orientation](../app/src/test/java/dev/headbridge/pocket/PocketHeadingTest.kt) | Head and handle alignment, interpolation across wrap, short gaps and new camera epochs |
 | [Controller benchmark](../app/src/test/java/dev/headbridge/pocket/TrackingBenchTest.kt) | Compares the response profiles on simulated plants with varying speed, delay and noise |
-| [PlanTest](../prepare/test/PlanTest.java) | Timed preparation, interruptions, phone restarts and restoration against a fake device |
+| [Reconnect policy](../app/src/test/java/dev/headbridge/pocket/RecoveryTest.kt) | Independent samples, replacement sockets, sensor continuity, rejection of false centers and expired commands |
+| [Camera timing](../app/src/test/java/dev/headbridge/pocket/LinkTest.kt) | Checks registration with a known channel, no movement before start, recentering and loopback timing |
+| [PlanTest](../prepare/test/PlanTest.java) | Manual and timed setup, HID reuse, interruptions, no routine earbud writes and cleanup on a fake device |
 | [WireTest](../prepare/test/WireTest.java) | Message parsing, truncated input and expected replies |
 | [Desktop tests](../prepare/test/test_desktop.py) | Local package handling, ADB discovery and cleanup using temporary directories and fake commands |
 
 The Gradle unit test report is at `app/build/reports/tests/testDebugUnitTest/index.html`. With `ANDROID_HOME` set, `prepare/test.sh` builds the helper twice and compares the results. It never contacts a phone.
 
-## Reproducing the display tests
+## What the tests cover
 
-For 0.7.1, an early run with software rendering stopped in four of the fourteen scenarios before the intended test step. Motion had expired while the emulator was busy drawing. The app now lets queued sensor events run once before declaring a gap while disarmed. Each event keeps its original timestamp. An active session still stops on stale input.
+In 0.7.7 the virtual camera can interrupt telemetry, replace a socket, move its simulated handle or reset the feedback stream. The fixture timestamps each sample independently. The 145 ms command lease still expires during a scheduler stall. A short delay can enter a neutral verification period when both inputs are current. The app requires fresh evidence before issuing new commands.
 
-All fourteen scenarios passed consecutively on the final build with host graphics, API 37, 1440 × 3200 at 560 dpi and gesture navigation. Both the build and the renderer changed between runs. This result covers the simulated input and camera only.
+An early high-load run stopped on timing checks in `lock`, `notify` and `relock`. All three passed in isolation. After adding a short-delay verification path and the `hiccup` regression case, all 22 standalone scenarios passed in sequence. The managed case also passed separately with a fake phone and the Android status channel. These tests measure software behavior on an emulator. They cannot establish Bluetooth connection times or motor latency.
 
 ## Virtual camera on an emulator
 
-**Use a dedicated, empty Android API 37 emulator** without a lock code, signed-in accounts or personal files. The script checks the selected emulator, installs the debug build, grants test permissions, starts and stops the app, and can put the emulator to sleep. No USB phone is selected. Set `ANDROID_HOME`, use a recent `adb` on `PATH`, and let the system finish booting before running tests. Replace `emulator-5554` in the examples with your emulator serial. On slower hosts, wait until startup and package optimization are idle.
+**Use a dedicated, empty Android emulator** (API 35 for the 0.7.7 checks) without a lock code, signed-in accounts or personal files. The script checks the selected emulator, installs the debug build, grants test permissions, starts and stops the app, and can put the emulator to sleep. No USB phone is selected. Set `ANDROID_HOME`, use a recent `adb` on `PATH`, and let the system finish booting before running tests. Replace `emulator-5554` in the examples with your emulator serial. On slower hosts, wait until startup and package optimization are idle.
 
 ```sh
 ./gradlew :app:assembleDebug
@@ -42,7 +47,7 @@ bash prepare/test_avd.sh emulator-5554 reader
 bash prepare/test_avd.sh emulator-5554 managed
 ```
 
-The debug [test runner](../app/src/x3Debug/java/dev/headbridge/pocket/X3VirtualRun.kt) feeds synthetic motion through a separate Android process and uses a [loopback camera](../app/src/fixture/java/dev/headbridge/pocket/VirtualPocket.kt). The managed scenario exercises the real preparation state machine with a fake phone interface. It cannot verify Bluetooth behavior, a real motor or physical latency.
+The debug [test runner](../app/src/x3Debug/java/dev/headbridge/pocket/X3VirtualRun.kt) feeds synthetic motion through a separate Android process and uses a [loopback camera](../app/src/fixture/java/dev/headbridge/pocket/VirtualPocket.kt). The managed scenario exercises the real preparation state machine with a fake phone interface. The simulated five-pose calibration supplies timestamped face angles and does not open the front camera. Chest mode uses a simulated 49-byte attitude report. It cannot verify Bluetooth behavior, a real motor or physical latency.
 
 | Scenario | Expected observation |
 | --- | --- |
@@ -50,19 +55,29 @@ The debug [test runner](../app/src/x3Debug/java/dev/headbridge/pocket/X3VirtualR
 | `reader` | Independent input process, fresh events only, close and reopen |
 | `managed` | Timed setup, valid samples after restoration, calibration, motion and confirmed cleanup |
 | `calcut` | Losing motion with the calibration result open replaces the success message and prevents tracking. |
-| `loss` | Pose stream stops, control goes neutral and calibration is invalidated |
-| `camera` | Feedback disappears, control goes neutral |
+| `loss` | Pose stream stops and commands go neutral. Saved axes survive. Recovered motion needs manual alignment before starting again. |
+| `gap` | A short interruption in angle feedback causes a neutral stick. A fresh sample resumes tracking on the same socket without changing the zero. |
+| `camera` | A 90° handle discontinuity invalidates the original center. Manual alignment is required. |
+| `resume` | Recover after a longer feedback pause, verify the original center and respond to new motion. |
+| `relock` | Verify automatic continuation while the screen is off and the notification shows the pause. |
+| `restop` | Stop from the notification during recovery. Returning feedback cannot restart control. |
+| `recancel` | Cancel on screen during recovery and remain stopped. |
+| `reopen` | Reopen the loopback socket through the camera transport and keep the previous reference. |
+| `redrop` | Lose X3 motion during a camera outage. Recovery must stop. |
+| `readerretry` | Rebind the independent motion reader after loss. Require manual alignment before starting. |
+| `hiccup` | Inject a 157 ms delay. Retire the old command, verify fresh evidence and preserve the center. |
 | `stop` | Tapping stop ends control |
 | `background` | With foreground-only settings, sending the app to the background stops control |
 | `notify` | With background mode enabled, the stop notification ends control |
-| `lock` | Turning off the screen stops even a background session |
+| `lock` | Pocket mode continues with the screen off. The stop notification still stops the session. |
 | `cancel` | Cancelling confirmation prevents movement |
 | `backlog` | A 215 ms render stall during confirmation queues fresh samples. The full preflight still has to pass before motion starts. |
 | `startloss` | Input stops at confirmation. No command is sent, even after input resumes. |
-| `stall` | A 430 ms main-thread delay during tracking invalidates input and stops control. |
+| `stall` | A 430 ms main-thread delay invalidates live input and stops control. Manual recentering does not restart the motor. |
 
 ```sh
-for scene in layout reader managed calcut loss camera stop background notify lock cancel backlog startloss stall; do
+for scene in layout reader managed calcut loss gap camera stop background notify lock cancel \
+    backlog startloss stall resume relock restop recancel reopen redrop readerretry hiccup; do
     bash prepare/test_avd.sh emulator-5554 "$scene" || exit 1
 done
 ```

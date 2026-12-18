@@ -6,13 +6,14 @@ plugins {
 android {
     namespace 'dev.headbridge.pocket'
     compileSdk 35
+    buildFeatures { aidl true }
     buildToolsVersion '35.0.0'
     defaultConfig {
-        applicationId 'dev.headbridge.pocket'
+        applicationId 'dev.headbridge.pocket.local'
         minSdk 29
         targetSdk 35
-        versionCode 25
-        versionName '0.7.1'
+        versionCode 33
+        versionName '0.7.7'
     }
     sourceSets {
         test.java.srcDir 'src/fixture/java'
@@ -39,5 +40,39 @@ android {
     testOptions { unitTests.returnDefaultValues = false }
 }
 dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    implementation 'com.google.mlkit:face-detection:16.1.7'
     testImplementation 'junit:junit:4.13.2'
 }
+
+// Compile the same narrow phone helper as the USB companion. Only the signed
+// application supplies the helper and the two bounded scripts.
+def toolsDir = layout.buildDirectory.dir("velaAssets")
+def compilePilot = tasks.register("compileVelaPilot", JavaCompile) {
+    source = fileTree("../prepare/phone") { include "*.java" }
+    classpath = files(new File(android.sdkDirectory, "platforms/android-35/android.jar"))
+    options.release = 11
+    options.encoding = 'UTF-8'
+    destinationDirectory = layout.buildDirectory.dir("pilotClasses")
+}
+def dexPilot = tasks.register("dexVelaPilot", JavaExec) {
+    dependsOn compilePilot
+    inputs.files(compilePilot.map { it.outputs.files })
+    outputs.file(toolsDir.map { it.file('vela/pilot.jar') })
+    classpath = files(new File(android.sdkDirectory, "build-tools/35.0.0/lib/d8.jar"))
+    mainClass = 'com.android.tools.r8.D8'
+    doFirst {
+        def output = toolsDir.get().file('vela/pilot.jar').asFile
+        output.parentFile.mkdirs()
+        args '--min-api','33','--lib',new File(android.sdkDirectory, "platforms/android-35/android.jar").absolutePath,'--output',output.absolutePath
+        args compilePilot.get().destinationDirectory.get().asFileTree.files.collect { it.absolutePath }
+    }
+}
+def scriptPilot = tasks.register("stageVelaScripts", Copy) {
+    from '../prepare/desktop'
+    include 'run.sh','watch.sh'
+    into layout.buildDirectory.dir("velaScripts/vela")
+}
+android.sourceSets.main.assets.srcDirs += [toolsDir.get().asFile,layout.buildDirectory.dir("velaScripts").get().asFile]
+tasks.named('preBuild').configure { dependsOn dexPilot, scriptPilot }

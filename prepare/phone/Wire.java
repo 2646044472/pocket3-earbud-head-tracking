@@ -15,7 +15,7 @@ final class Wire {
     enum Field {
         MODEL(0x0103), FLAGS(0x0100), WEAR(0x0109), PEERS(0x0112),
         QUALITY(0x010d,1,24), GAME(0x010d,1,40), CODEC(0x0114), EFFECT(0x012a),
-        TRACKING(0x0422,2), QUIET(0x0422,0), HI_ON(0x0403,24,1), HI_OFF(0x0403,24,0);
+        TRACKING(0x0422,2), HI_OFF(0x0403,24,0);
         final int id;
         private final int[] value;
         Field(int cmd,int... args){id=cmd;value=args;}

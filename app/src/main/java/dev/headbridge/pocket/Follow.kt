@@ -3,15 +3,30 @@ package dev.headbridge.pocket
 import kotlin.math.*
 
 internal data class Stick(val pitch: Int = 1024, val yaw: Int = 1024) {
-    init { require(pitch in 874..1174 && yaw in 874..1174) }
+    init { require(pitch in 784..1264 && yaw in 744..1304) }
     companion object { val ZERO = Stick() }
     fun payload() = byteArrayOf(pitch.toByte(),(pitch shr 8).toByte(),0,0,yaw.toByte(),(yaw shr 8).toByte(),0,0x80.toByte(),0x22,0)
 }
 
-/** Preview and the command loop share the same physical limits. */
-internal fun followTarget(head:Angles,gain:Double,yawOnly:Boolean)=Angles(
-    (head.right*gain).coerceIn(-30.0,30.0),
-    if(yawOnly)0.0 else (head.up*gain).coerceIn(-17.0,17.0))
+internal fun tiltGain(gain:Double,mode:Response,boost:Boolean)=
+    if(mode==Response.CHEST && boost)gain*1.10 else gain
+
+/** Limit both sides of the asymmetric travel. Fade behind the wearer to
+ * avoid a +180/-180 snap. Preserve gaze inside the usable framing window. */
+internal fun followTarget(head:Angles,gain:Double,yawOnly:Boolean,mode:Response=Response.NORMAL,
+                          boost:Boolean=false,base:CameraPose?=null):Angles {
+    val u=if(mode==Response.CHEST)((abs(head.right)-110.0)/60.0).coerceIn(0.0,1.0) else .0
+    val pan=mode.panLimit*(1-u*u*(3-2*u))
+    val tilt=mode.tiltLimit
+    val right=(head.right*gain).coerceIn(-pan,pan)
+    val up=if(yawOnly).0 else (head.up*tiltGain(gain,mode,boost)).coerceIn(-tilt,tilt)
+    if(mode!=Response.CHEST || base==null)return Angles(right,up)
+    // Keeping an off-centre composition cannot move the safe framing
+    // window towards the short end of the mechanical travel.
+    val panZero=wrap(base.yaw)
+    return Angles(right.coerceIn(-mode.panLimit-panZero,mode.panLimit-panZero),
+        if(yawOnly).0 else up.coerceIn(-tilt+base.pitch,tilt+base.pitch))
+}
 
 /** Single-owner feedback loop in degrees. Outputs are bounded velocity-stick commands. */
 internal class Follower {
@@ -24,8 +39,14 @@ internal class Follower {
     private var lastCommand = Stick.ZERO
     private val yawWatch = Watch()
     private val pitchWatch = Watch()
+    private val panSwing=NativeSwing(CHEST_MAX_PAN+Response.CHEST.panLimit)
+    private val tiltSwing=NativeSwing(CHEST_MAX_TILT+Response.CHEST.tiltLimit)
+    private val panRate=TurnRate()
+    private val tiltRate=TurnRate()
     private val horizontal=Approach()
     private val vertical=Approach()
+    var waitingForSample=false
+        private set
     var state = words.idle
         private set
     var target = Angles(0.0,0.0)
@@ -33,79 +54,389 @@ internal class Follower {
     val active get() = zero != null
 
     private var yawOnly=false
-    fun arm(camera: CameraPose, now: Long, horizontalOnly:Boolean=false,mode:Response=Response.NORMAL): Boolean {
+    private var boostTilt=false
+    var recovering=false
+        private set
+    private var priorLook:Angles?=null
+    private var yieldingPan=false
+    private var yieldingTilt=false
+    private var lastHandle:Double?=null
+    private var lastIncline:Double?=null
+    private var coastSince:Long?=null
+    private var usedCoast=false
+    private var yawTurnUntil=0L
+    private var tiltTurnUntil=0L
+    fun arm(camera: CameraPose, now: Long, horizontalOnly:Boolean=false,mode:Response=Response.NORMAL,base:CameraPose=camera,boost:Boolean=false,resume:Boolean=false): Boolean {
         if (!camera.valid(now)) { stop(words.waitingGimbal); return false }
-        zero = camera
+        waitingForSample=false
+        if(!base.valid(now) || abs(base.yaw-camera.yaw)>mode.panLimit+6 ||
+            abs(wrap(base.pitch-camera.pitch))>mode.tiltLimit+6){stop(words.outsideLimits);return false}
+        if(mode==Response.CHEST && (!camera.inChestRange() || !base.inChestRange())){
+            stop(words.outsideLimits);return false
+        }
+        zero = base
+        priorLook=null;recovering=false;boostTilt=boost
+        yieldingPan=false
+        yieldingTilt=false
+        coastSince=null;usedCoast=false
+        yawTurnUntil=0L;tiltTurnUntil=0L
+        lastIncline=camera.handleUp
+        lastHandle=camera.handleYaw
         yawOnly=horizontalOnly
         response=mode
-        filter.reset()
+        // A reconnect must ramp from the measured composition, not
+        // briefly pull a held side glance toward an artificial center.
+        filter.reset(if(resume)Angles(camera.yaw-base.yaw,wrap(base.pitch-camera.pitch)) else Angles(.0,.0))
         target = smoothed
         lastTick=now
         lastCam=camera
         lastCommand=Stick.ZERO
         yawWatch.reset(); pitchWatch.reset()
         horizontal.reset(); vertical.reset()
+        panRate.reset();tiltRate.reset()
+        panSwing.reset();tiltSwing.reset()
         state=words.tracking
         return true
     }
     fun stop(why: String=words.stopped): Stick {
-        state=why; zero=null; lastCommand=Stick.ZERO
+        state=why; zero=null; lastCommand=Stick.ZERO;recovering=false
         return Stick.ZERO
     }
 
-    fun tick(head: Angles?, headAt: Long, cam: CameraPose?, now: Long, gain: Double): Stick {
+    fun tick(head: Angles?, headAt: Long, cam: CameraPose?, now: Long, gain: Double, waitHeading:Boolean=false): Stick {
         val origin=zero ?: return Stick.ZERO
         if (now-lastTick !in 0..LEASE) return stop(words.controlStalled)
         if (head==null || now-headAt !in 0..HEAD_TTL) return stop(words.motionLost)
         if (cam==null || !cam.valid(now)) return stop(if (cam?.jam==true) words.blocked else words.feedbackLost)
         if (gain !in 0.3..1.2 || !head.right.isFinite() || !head.up.isFinite() ||
-            abs(head.right)>85 || abs(head.up)>65) return stop(words.outsideRange)
+            abs(head.right)>(if(response==Response.CHEST)180 else if(response.fast)135 else 85) || abs(head.up)>(if(response.fast)75 else 65)) return stop(words.outsideRange)
         val yr = cam.yaw-origin.yaw
         val pu = wrap(origin.pitch-cam.pitch)
-        if (abs(yr)>36.0 || abs(pu)>23.0) return stop(words.outsideLimits)
-        val last = lastCam!!
+        val chest=response==Response.CHEST
+        val last=lastCam!!
         val elapsed=cam.time-last.time
-        if (elapsed<0 || abs(cam.yaw-last.yaw)>3.0+elapsed*0.00000028 ||
-            abs(wrap(cam.pitch-last.pitch))>3.0+elapsed*0.00000028) return stop(words.angleJump)
-        horizontal.measure(cam.yaw-last.yaw,elapsed)
-        vertical.measure(wrap(last.pitch-cam.pitch),elapsed)
+        val panPos=if(chest)wrap(origin.yaw)+yr else yr
+        val tiltPos=if(chest)-cam.pitch else pu
+        // Separate the commanded frame from a temporary passive excursion.
+        // Never *request* anything outside +/-43 / +/-40. Only accept an
+        // excursion on this mount with a verified orientation and reliable
+        // joint telemetry. Reject a flip or a near-vertical pose.
+        val mount=chest && cam.handleYaw?.isFinite()==true && cam.handleUp?.isFinite()==true
+        // On the long side only, allow one extra telemetry step of
+        // *unpowered* travel. The sender still rejects commands beyond
+        // 108 degrees, independently of the decision below.
+        val outside=if(mount) panPos>CHEST_MAX_PAN || panPos< -CHEST_MAX_PAN-18 ||
+            abs(tiltPos)>CHEST_MAX_TILT
+            else abs(yr)>response.panLimit+6 || abs(pu)>response.tiltLimit+6
+        if(outside)return stop(words.outsideLimits)
+        recovering=mount && (abs(panPos)>response.panLimit+1 || abs(tiltPos)>response.tiltLimit+1)
+        if(elapsed<0)return stop(words.angleJump)
+        // A joint can move faster than the lens when the body turns the
+        // other way. Require consistent head, lens and handle samples.
+        fun plausible(travel:Double,body:Double?,look:Double,prior:Double?):Boolean{
+            if(abs(travel)<=3.0+elapsed*2.8e-7)return true
+            if(!mount || waitHeading || prior==null || body==null ||
+                elapsed !in 42*MS..158*MS || body*travel>=0)return false
+            return abs(wrap(look-prior))<=7+elapsed*7e-8 &&
+                abs(body)<=4.5+elapsed*5.4e-7 && abs(body+travel)<=3+elapsed*1.8e-7 &&
+                abs(travel)<=4+elapsed*5.0e-7
+        }
+        val panMove=cam.yaw-last.yaw
+        val tiltMove=wrap(last.pitch-cam.pitch)
+        val bodyPan=cam.handleYaw?.let{v->lastHandle?.let{wrap(v-it)}}
+        val bodyTilt=cam.handleUp?.let{v->lastIncline?.let{wrap(v-it)}}
+        if(!plausible(panMove,bodyPan,head.right,priorLook?.right) ||
+            !plausible(tiltMove,bodyTilt,head.up,priorLook?.up))return stop(words.angleJump)
+        if(mount && !recovering)usedCoast=false
+        if(mount && panPos< -CHEST_MAX_PAN && coastSince==null){
+            // A real turn must already be in progress. Never grant a
+            // coast on a jump, side change, stale report or unknown pose.
+            if(usedCoast || waitHeading || !yieldingPan || elapsed !in 42*MS..158*MS ||
+                now-headAt>65*MS || now-cam.time>75*MS ||
+                bodyPan==null || bodyPan<3 || panMove>=0 || abs(head.right)>75 ||
+                abs(bodyPan+panMove)>3+elapsed*1.8e-7)return stop(words.outsideLimits)
+            coastSince=cam.time
+            usedCoast=true
+        }
+        val coasting=coastSince
+        if(coasting!=null){
+            if(!mount || waitHeading || now-coasting>500*MS)return stop(words.outsideLimits)
+            if(panPos>= -CHEST_MAX_PAN+2 && panMove>.8 && elapsed in 42*MS..158*MS)coastSince=null
+        }
+        val lastLook=priorLook
+        if(priorLook==null || elapsed>0)priorLook=head
+        if(elapsed>0){
+            val h=cam.handleYaw
+            val body=bodyPan?:.0
+            // When the chest turns, native stabilization initially moves
+            // the joint the other way. Give it room on this axis only.
+            // Require measured counter-rotation in a fresh pair of reports.
+            fun counter(baseMotion:Double,travel:Double,look:Double,prior:Double?,shortEnd:Boolean=false):Boolean{
+                if(!chest || waitHeading || abs(baseMotion)<.55 || abs(travel)<.45 ||
+                    baseMotion*travel>=0 || abs(travel)>abs(baseMotion)*1.25+1.3)return false
+                if(elapsed<=190*MS)return true
+                // A single missed 10 Hz report can straddle the fastest
+                // part of a turn. Accept that longer interval only for
+                // measured, physically consistent head and optical motion.
+                if(!mount || elapsed>235*MS || prior==null || now-headAt>65*MS ||
+                    now-cam.time>75*MS || abs(baseMotion)<5.0)return false
+                val lookChange=wrap(look-prior)
+                // When the handle carries the short end, optical motion
+                // can exceed the motor's commanded speed. This exception
+                // only applies to a witnessed sweep at the short end and
+                // cannot add outward drive or extend the stall timeout.
+                if(shortEnd && abs(lookChange)<9.0 &&
+                    abs(baseMotion)<=4.5+elapsed*3.2e-7 && abs(travel)<abs(baseMotion))return true
+                return abs(lookChange)<=7+elapsed*7e-8 &&
+                    abs(baseMotion)<=4.5+elapsed*5.4e-7 &&
+                    abs(travel+baseMotion)<=3+elapsed*1.8e-7
+            }
+            // Native follow keeps unwinding after a handle turn. When the
+            // wearer is looking forward, do not race it back to center.
+            if(abs(body)>2 && elapsed<=190*MS)yawTurnUntil=cam.time+420*MS
+            yieldingPan=counter(body,panMove,head.right,lastLook?.right,
+                panPos in 54.0..63.0 && panMove>0 && yieldingPan)
+            val u=cam.handleUp
+            yieldingTilt=counter(bodyTilt?:.0,tiltMove,head.up,lastLook?.up)
+            if(abs(bodyTilt?:.0)>2 && elapsed<=190*MS)
+                tiltTurnUntil=cam.time+230*MS
+            if(mount && !waitHeading){
+                panSwing.observe(body,panMove,yieldingPan,cam.time,elapsed)
+                tiltSwing.observe(bodyTilt?:.0,tiltMove,yieldingTilt,cam.time,elapsed)
+            }else{
+                panSwing.reset();tiltSwing.reset()
+            }
+            lastHandle=h
+            lastIncline=u
+        }
+        horizontal.measure(panMove,elapsed)
+        vertical.measure(tiltMove,elapsed)
         lastCam=cam
         val dt=(now-lastTick)*1e-9
         lastTick=now
-        target = followTarget(head,gain,yawOnly)
-        filter.update(target,dt,response)
-        val yawError=horizontal.reduce(smoothed.right-yr)
-        val upError=vertical.reduce(smoothed.up-pu)
+        target = followTarget(head,gain,yawOnly,response,boostTilt,origin)
+        val fast=response.fast
+        // Stop driving on a missed telemetry cycle. A new sample within
+        // the original lease deadlines can continue the same session.
+        waitingForSample=chest && (waitHeading || now-cam.time>=175*MS || now-headAt>=95*MS)
+        if(waitingForSample || coastSince!=null){
+            panRate.reset();tiltRate.reset()
+            lastCommand=Stick.ZERO
+            return Stick.ZERO
+        }
+        filter.update(target,dt,response,headAt)
+        val yawLead=if(fast)panRate.extra(target.right,headAt,now,smoothed.right-yr) else 0.0
+        val tiltLead=if(fast)tiltRate.extra(target.up,headAt,now,smoothed.up-pu) else 0.0
+        val yawError=horizontal.reduce(smoothed.right-yr,fast)
+        val upError=vertical.reduce(smoothed.up-pu,fast)
         // Hysteresis prevents a held pose on the threshold from continually
         // starting and stopping the gimbal. A sign reversal always brakes first.
-        fun needs(error:Double,old:Int)=abs(error)>(if(old==1024)response.engage else response.coast)
-        if (!yawWatch.ok(yawError,yr,now,needs(yawError,lastCommand.yaw)) ||
-            (!yawOnly && !pitchWatch.ok(upError,pu,now,needs(upError,lastCommand.pitch)))) return stop(words.movementUnexpected)
+        fun needs(error:Double,old:Int,tilt:Boolean=false):Boolean{
+            val engage=if(tilt && chest)1.06 else response.engage
+            val coast=if(tilt && chest).78 else response.coast
+            return abs(error)>if(old==1024)engage else coast
+        }
+        val coastPan=chest && ((now<yawTurnUntil && abs(smoothed.right)<2.1 && abs(panPos)<20) ||
+            panSwing.closing(yawError,now))
+        val coastTilt=chest && ((now<tiltTurnUntil && abs(smoothed.up)<1.15 && abs(tiltPos)<12) ||
+            tiltSwing.closing(upError,now))
+        // Do not yield all the way to a stop. A fresh counter-rotation can
+        // warrant an inward correction before native follow has caught up.
+        val sweep=fast && now-cam.time<145*MS && now-headAt<65*MS
+        val panSlowing=panSwing.decelerating(now)
+        val panIn=mount && sweep && panPos*yawError<0 &&
+            ((abs(panPos)>=20 && (yieldingPan || panSlowing)) ||
+             (panSlowing && abs(panPos)>5 && abs(yawError)>8))
+        val tiltIn=mount && sweep && abs(tiltPos)>=12 && tiltPos*upError<0 &&
+            (yieldingTilt || tiltSwing.decelerating(now))
+        if (!yawWatch.ok(yawError,yr,now,cam.time,!coastPan && needs(yawError,lastCommand.yaw),
+                fast,chest,yieldingPan || panSwing.unwinding(now),panIn))return stop(words.panUnexpected)
+        if (!yawOnly && !pitchWatch.ok(upError,pu,now,cam.time,!coastTilt && needs(upError,lastCommand.pitch,true),
+                fast,chest,yieldingTilt || tiltSwing.unwinding(now),tiltIn))return stop(words.tiltUnexpected)
         val maxChange = (dt*response.slew).roundToInt().coerceIn(1,80)
-        fun axis(error: Double, old: Int, cap: Int): Int {
-            if (!needs(error,old)) return 1024
-            val desired = (sign(error)*(31+7.0*(abs(error)-response.coast)).coerceAtMost(min(cap,response.cap).toDouble())).roundToInt()
+        fun axis(error: Double, old: Int, cap: Int, lead:Double,tilt:Boolean): Int {
+            if (!needs(error,old,tilt)) return 1024
+            val pos=if(tilt)tiltPos else panPos
+            val limit=if(tilt)response.tiltLimit else response.panLimit
+            if(chest && abs(pos)>=limit && pos*error>0)return 1024
+            val extra=if(fast)4.4*max(0.0,abs(error)-4.0) else 0.0
+            val lift=if(tilt && chest)min(12.0,max(.0,abs(error)-2)*1.25) else .0
+            val desired=(sign(error)*(31+7.0*(abs(error)-response.coast)+extra+lead+lift)
+                .coerceAtMost(min(cap,response.cap).toDouble())).roundToInt()
             if ((old-1024)*desired<0) return 1024
-            return (1024+desired).coerceIn(old-maxChange,old+maxChange)
+            val next=(1024+desired).coerceIn(old-maxChange,old+maxChange)
+            // At the edge, deceleration may need to beat the usual slew.
+            return if(chest)next.coerceIn(1024-cap,1024+cap) else next
         }
         // Positive up reduces the camera's pitch telemetry, and increases the pitch stick.
-        return Stick(if(yawOnly)1024 else axis(upError,lastCommand.pitch,128),axis(yawError,lastCommand.yaw,150)).also {lastCommand=it}
+        // Extra authority is for long sweeps with fresh joint feedback only.
+        // Fall back to the short-move envelope before the end of travel.
+        val panCap=when{
+            !fast->150
+            chest && panPos*yawError>0 && abs(panPos)>10 ->
+                horizontal.outwardCap(panPos,response.panLimit,now-cam.time,235)
+            sweep && abs(yawError)>27 && (panPos*yawError<0 || abs(panPos)<24)->280
+            else->235
+        }
+        val tiltCap=when{
+            !fast->128
+            chest && tiltPos*upError>0 && abs(tiltPos)>9 ->
+                vertical.outwardCap(tiltPos,response.tiltLimit,now-cam.time,200)
+            sweep && abs(upError)>23 && (tiltPos*upError<0 || abs(tiltPos)<8)->220
+            else->200
+        }
+        return Stick(
+            if(yawOnly || coastTilt || pitchWatch.brake)1024 else axis(upError,lastCommand.pitch,tiltCap,tiltLead,true),
+            if(coastPan || yawWatch.brake)1024 else axis(yawError,lastCommand.yaw,panCap,yawLead,false)
+        ).also {lastCommand=it}
+    }
+
+    /** The handle and the optical axis need not finish a turn together.
+     * Recognize native follow only after a measured counter-rotation.
+     * Spend a bounded, signed displacement, never a re-zero or new target.
+     * An unwind can brake one axis but cannot request any movement.
+     * A measured return can run from the passive excursion on one
+     * side through center to a requested composition on the other. */
+    private class NativeSwing(private val maxArc:Double) {
+        private var direction=.0
+        private var budget=.0
+        private var until=0L
+        private var closingRate=.0
+        private var slowingDown=false
+        private var witnessed=false
+        fun reset(){
+            direction=.0;budget=.0;until=0L;closingRate=.0;witnessed=false;slowingDown=false
+        }
+        fun observe(body:Double,travel:Double,counter:Boolean,stamp:Long,dt:Long){
+            slowingDown=false
+            val priorSpeed=closingRate
+            closingRate=.0
+            if(dt !in 36*MS..235*MS){reset();return}
+            // At the end of a fast turn the camera may still be
+            // decelerating. Only coast on consecutive, strictly slowing
+            // reports in the measured direction, for at most 300 ms more.
+            val slowing=witnessed && budget>0 && stamp-until in 1..300*MS &&
+                priorSpeed*travel>0 && abs(priorSpeed)>12 &&
+                abs(travel)<abs(priorSpeed)*.94*dt*1e-9
+            if((stamp>until && !slowing) || body*direction< -1.5)reset()
+            if(counter && abs(body)>=.8 && abs(travel)>.6){
+                if(direction*body<0)reset()
+                direction=sign(body)
+            }
+            if(direction==.0)return
+            if(body*direction>.6){
+                budget=min(maxArc,budget+abs(body))
+                if(counter && budget>=3.0)witnessed=true
+                until=stamp+850*MS
+            }
+            if(travel*direction>.1){
+                if(witnessed && abs(travel)<=budget+1.0 && abs(travel)<2+dt*1.95e-7)
+                    closingRate=travel/(dt*1e-9)
+                slowingDown=priorSpeed*closingRate>0 && abs(priorSpeed)>8 &&
+                    abs(closingRate)<abs(priorSpeed)*.93 && abs(closingRate)<140
+                budget=max(.0,budget-abs(travel))
+                if(budget==.0){witnessed=false;direction=.0}
+            }
+        }
+        // Once a measured unwind has carried the lens past the goal,
+        // permit only the inward correction on a confirmed slowing frame.
+        fun decelerating(now:Long)=slowingDown && unwinding(now)
+        fun unwinding(now:Long)=now<=until+300*MS && abs(closingRate)>=2.0
+        // Let the camera use its remaining momentum near the requested angle.
+        fun closing(error:Double,now:Long)=unwinding(now) && error*closingRate>0 &&
+            abs(closingRate)>12 && abs(error)<abs(closingRate)*.20
     }
 
     private class Watch {
         private var direction=0
         private var start=0L
         private var baseline=0.0
-        fun reset() { direction=0 }
-        fun ok(error: Double,pos: Double,now: Long,needed:Boolean): Boolean {
-            if (!needed) { reset(); return true }
+        private var recent=0
+        private var lastDemand=0L
+        private var brakingUntil=0L
+        private var opposedAt=0L
+        private var opposedPos=0.0
+        private var coastFrame=-1L
+        private var coastAt=-1L
+        private var hold=0
+        var brake=false
+            private set
+        fun reset() {
+            direction=0;recent=0;brakingUntil=0L;lastDemand=0L;coastFrame=-1L;coastAt=-1L
+            brake=false;opposedAt=0L;hold=0
+        }
+        private var replies=0
+        private var lastFrame=0L
+        fun ok(error: Double,pos: Double,now: Long,frame:Long,needed:Boolean,fast:Boolean,chest:Boolean,yielding:Boolean,returning:Boolean): Boolean {
+            brake=false
             val wanted=if (error>0) 1 else -1
+            // Only actual drive time counts toward a stall. The mount may
+            // turn for a full second while this axis is commanded neutral.
+            if(coastAt>=0L && direction==wanted && frame!=coastFrame){
+                start+=(now-coastAt).coerceIn(0L,180*MS)
+                coastAt=-1L
+            }
+            if (!needed || direction!=wanted)coastAt=-1L
+            if (!needed) { direction=0;opposedAt=0L;hold=0;return true }
+            if(direction!=wanted)opposedAt=0L
+            if(coastFrame==frame){brake=true;return true}
+            // Do not keep pushing an axis against a tiny, static residual.
+            if(hold!=0 && (hold!=wanted || abs(error)>2.1))hold=0
+            if(hold!=0){brake=true;return true}
+            // At 10 Hz the first one or two replies after a reversal can
+            // still describe the prior command. Re-base only on that change,
+            // never extend a stalled same-direction drive or a bad first move.
+            if(recent!=wanted){
+                brakingUntil=if(recent!=0 && now-lastDemand in 0..160*MS)
+                    now+(if(fast)245 else 195)*MS else 0L
+                lastFrame=frame
+                replies=0
+                recent=wanted
+            }
+            lastDemand=now
+            // Count distinct reports, never controller ticks. At 10 Hz two
+            // replies can land just outside 195 ms due to phase and jitter.
+            if(frame>lastFrame){
+                lastFrame=frame
+                if(now<brakingUntil && (!fast || replies<2) && direction==wanted)baseline=pos
+                replies++
+            }
             val progress=(pos-baseline)*wanted
-            if (direction!=wanted || progress>=0.45) {
-                direction=wanted;start=now;baseline=pos
+            if(yielding && direction==wanted && progress<-.4){
+                // Keep the same drive-time budget throughout the turn.
+                // An inward return may continue, never drive farther out.
+                if(now-start>=1500*MS)return false
+                baseline=pos;opposedAt=0L
+                if(returning)return true
+                brake=true;coastFrame=frame;coastAt=now
                 return true
             }
-            return progress>=-2.7 && now-start<1500*MS
+            if (direction!=wanted || progress>=0.45) {
+                direction=wanted;start=now;baseline=pos;opposedAt=0L
+                return true
+            }
+            if(!fast)return progress>=-2.7 && now-start<1500*MS
+            if(now-start>=1500*MS || progress< -9.0)return false
+            if(progress< -2.7 || opposedAt!=0L){
+                // A hand turn or a delayed reply can move a joint away from
+                // target. Neutralize this axis first. Only new feedback counts.
+                brake=true
+                if(opposedAt==0L){opposedAt=frame;opposedPos=pos;return true}
+                if(frame<=opposedAt)return true
+                val drift=(pos-opposedPos)*wanted
+                // Two successive reports can describe one chest bounce.
+                // Stay neutral until it settles, never extend the 270 ms window.
+                if(drift< -1.0 && frame-opposedAt>=(if(chest)175 else 90)*MS)return false
+                if(frame-opposedAt>=270*MS)return false
+                if(drift>=-.45 && frame-opposedAt>=70*MS){
+                    baseline=pos;opposedAt=0L
+                }
+                return true
+            }
+            if(now-start>600*MS && abs(error)<=1.6 && progress>=-.45){
+                hold=wanted;direction=0;brake=true
+            }
+            return true
         }
     }
 }

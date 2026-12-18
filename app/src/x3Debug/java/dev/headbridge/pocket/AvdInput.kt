@@ -37,6 +37,10 @@ class AvdInput:X3InputService(){
                     }
                     command=="warm" && elapsed<1.3->Angles(sin(2*PI*elapsed/1.3)*6.5,.0)
                     command=="prime"->Angles(6.0*sin(3*elapsed),.0)
+                    command=="right"->Angles(20.0,.0)
+                    command=="up"->Angles(.0,20.0)
+                    command=="left"->Angles(-20.0,.0)
+                    command=="down"->Angles(.0,-20.0)
                     command=="drive"->Angles(20.4,10.1)
                     command=="warm" || command=="rest"->Angles(.0,.0)
                     else->null

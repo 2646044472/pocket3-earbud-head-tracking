@@ -38,19 +38,15 @@ public final class WireTest {
         for(int i=0;i<model.length;i++)reject(Arrays.copyOf(model,i),Wire.Field.MODEL);
         for(int i=0;i<10;i++){byte[] copy=model.clone();copy[i]^=0x01;reject(copy,Wire.Field.MODEL);}
         reject(packet(0x8422,1,0,2),Wire.Field.TRACKING);
-        reject(packet(0x8403,1,0),Wire.Field.HI_ON);
+        reject(packet(0x8403,1,0),Wire.Field.HI_OFF);
         byte[] answer=packet(0x8403,24,0);
-        for(Wire.Field f:new Wire.Field[]{Wire.Field.HI_OFF,Wire.Field.HI_ON}){
-            out.reset();
-            new Wire(new ByteArrayInputStream(answer),out).ask(f);
-            check(Arrays.equals(out.toByteArray(),packet(0x0403,24,24,f==Wire.Field.HI_OFF?0:1)));
-        }
-        for(Wire.Field f:new Wire.Field[]{Wire.Field.QUIET,Wire.Field.TRACKING}){
-            out.reset();
-            new Wire(new ByteArrayInputStream(packet(0x8422,1,0)),out).ask(f);
-            check(Arrays.equals(out.toByteArray(),packet(0x0422,1,f==Wire.Field.QUIET?0:2)));
-        }
-        check(Arrays.stream(Wire.Field.values()).filter(Wire.Field::write).count()==4);
+        out.reset();
+        new Wire(new ByteArrayInputStream(answer),out).ask(Wire.Field.HI_OFF);
+        check(Arrays.equals(out.toByteArray(),packet(0x0403,24,24,0)));
+        out.reset();
+        new Wire(new ByteArrayInputStream(packet(0x8422,1,0)),out).ask(Wire.Field.TRACKING);
+        check(Arrays.equals(out.toByteArray(),packet(0x0422,1,2)));
+        check(Arrays.stream(Wire.Field.values()).filter(Wire.Field::write).count()==2);
         check(!Wire.model(null) && !Wire.model(new byte[]{0,16,116,7}));
         check(Wire.supported(new byte[]{0,-1,0,0,0,0,-128})&&!Wire.supported(new byte[7]));
         check(Wire.option(new byte[]{0,1,24,1},24)==1 && Wire.option(new byte[]{0,1,24,2},24)==-1);

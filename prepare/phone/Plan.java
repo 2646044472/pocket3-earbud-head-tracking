@@ -1,5 +1,4 @@
 import java.io.IOException;
-import java.util.function.BooleanSupplier;
 
 /**
  * Single-run preparation. All changes, timeout decisions and cleanup happen
@@ -11,7 +10,6 @@ final class Plan {
         final String code;
         Stop(String reason){super(reason);code=reason;}
     }
-    interface During { void run(BooleanSupplier valid)throws Exception; }
     interface Port {
         long now();
         void pause(long ms);
@@ -19,18 +17,17 @@ final class Plan {
         boolean cancel();
         String app(String method)throws Exception;
         Settings inspect()throws Exception;
-        void preflight()throws Exception;
+        boolean inputConnected()throws Exception;
         void linkInput()throws Exception;
         void expose()throws Exception;
-        void validate(boolean high)throws Exception;
-        void effect(boolean restore)throws Exception;
-        void quality(boolean enable)throws Exception;
+        // Only explicit USB recovery may change the legacy test settings.
+        void restoreTracking()throws Exception;
+        void restoreQuality()throws Exception;
         void reconnect()throws Exception;
-        void prime(During sample)throws Exception;
         boolean route();
         boolean restorePhone(boolean explicit)throws Exception;
         boolean closeWindow()throws Exception;
-        boolean confirm()throws Exception;
+        boolean confirm(boolean explicit)throws Exception;
     }
     private final Port io;
     private boolean appOwned, invoked, window, effect, quality, recovering, started;
@@ -51,69 +48,64 @@ final class Plan {
     }
     private void beforeChange()throws Exception{require("prepare".equals(ping()),"APP");}
 
+    // Diagnostics only. A busy HeyMelody socket cannot block a normal start.
+    static Settings inspect(Port io)throws Exception{
+        long start=io.now();
+        for(int attempt=0;;attempt++){
+            try{return io.inspect();}
+            catch(IOException busy){
+                if(attempt>=2 || io.now()-start>=9_000)throw busy;
+                if(io.cancel())throw new Stop("CANCEL");
+                io.say("READ_RETRY");
+                io.pause(attempt==0?300:700);
+                if(io.cancel())throw new Stop("CANCEL");
+                if(!io.route())throw new Stop("ROUTE");
+            }
+        }
+    }
     void run(int minutes){
-        if(minutes!=10 && minutes!=20 && minutes!=60)throw new IllegalArgumentException();
+        if(minutes!=0 && minutes!=10 && minutes!=20 && minutes!=60)throw new IllegalArgumentException();
         String code=null;
         try {
             require(io.app("status").equals("ready"),"APP");
-            end=io.now()+minutes*60_000L;
+            end=minutes==0?Long.MAX_VALUE:io.now()+minutes*60_000L;
             prepEnd=io.now()+85_000L;
             require(io.app("start"+minutes).equals("prepare"),"APP");
             appOwned=true;
-            io.say("READ");
+            // No vendor settings socket, codec selection or audio effect
+            // change. In particular, a warm start never interrupts HFP.
             beforeChange();
-            Settings original=io.inspect();
-            io.say(original.summary());
-            if(original.blocker()!=null)throw new Stop(original.blocker());
-            io.preflight();
-            beforeChange();
-            invoked=true;
-            io.say("LINK");
-            io.linkInput();
+            if(io.inputConnected()){
+                io.say("REUSE_INPUT");
+            }else{
+                beforeChange();
+                invoked=true;
+                io.say("LINK");
+                io.linkInput();
+            }
             beforeChange();
             window=true;
             io.say("SENSOR");
             io.expose();
             beforeChange();
-            io.validate(false);
-            beforeChange();
-            io.say("DSP");
-            effect=true;
-            io.effect(false);
-            beforeChange();
-            require(io.app("reconnect").equals("reconnect"),"APP");
-            beforeChange();
-            io.say("HIGH");
-            quality=true;
-            try{io.quality(true);}catch(IOException interrupted){io.say("RECHECK");}
-            // Hi-Res restarts the Bluetooth endpoints. Never re-send a write
-            // on timeout. Re-select the original bond and validate by reading.
-            io.reconnect();
-            beforeChange();
-            io.validate(true);
-            beforeChange();
-            io.say("AUDIO");
-            io.prime(alive->{
-                require(alive.getAsBoolean(),"CALL");
-                beforeChange();
-                require(io.app("prime").equals("prime"),"APP");
-                io.say("WAIT");
-                frames(alive,9_400,false);
-            });
-            // The app must see *new* packets after normal phone calls and
-            // the original global spatial setting are both back.
-            require(io.restorePhone(false),"PHONE");
+            require(io.route(),"ROUTE");
+            require(io.app("prime").equals("prime"),"APP");
+            io.say("WAIT");
+            frames(9_400,false);
+            // Reset the app's proof boundary. A cached value, stream of
+            // equal samples or a stale queue cannot satisfy the next check.
             io.say("PROVE");
             check();
             require(io.app("prove").equals("prove"),"APP");
-            frames(io::route,5_400,true);
+            frames(5_400,true);
             check();
+            require(io.route(),"ROUTE");
             require(io.app("live").equals("active"),"FRAMES");
             started=true;
             io.say("READY");
             remain();
         } catch(Stop s){code=s.code;}
-          catch(Exception e){code=error(e);}
+          catch(Exception e){code=e instanceof IOException?"IO":error(e);}
         finally{
             reason=code;
             finish();
@@ -127,21 +119,21 @@ final class Plan {
         if(e instanceof ReflectiveOperationException)return "UNSUPPORTED";
         return "CHANGED";
     }
-    private void frames(BooleanSupplier valid,long max,boolean after)throws Exception{
+    private void frames(long max,boolean after)throws Exception{
         long first=io.now(),until=first+max;
         boolean seen=false;
         String state="";
         while(io.now()<until){
-            require(valid.getAsBoolean(),after?"ROUTE":"CALL");
+            require(io.route(),"ROUTE");
             state=ping();
             if(state.equals("frames")){
-                if(seen && io.now()-first>=(after?900:2650))return;
+                if(seen && io.now()-first>=(after?360:600))return;
                 seen=true;
             }else{
                 seen=false;
                 require(state.equals("waiting") || state.equals("silent") || state.equals("nosensor"),"APP");
             }
-            io.pause(220);
+            io.pause(145);
         }
         throw new Stop(state.equals("nosensor")?"HIDDEN":after?"LOST":"FRAMES");
     }
@@ -154,7 +146,7 @@ final class Plan {
             if(state.equals("active"))last=io.now();
             else if(!state.equals("waiting"))throw new Stop("APP");
             if(io.now()-last>14_000)throw new Stop("LOST");
-            io.pause(4000);
+            io.pause(3500);
         }
     }
     // Only used by the owner's explicit recovery command for the previously
@@ -166,10 +158,10 @@ final class Plan {
             require(io.app("recover").equals("ending"),"APP");
             appOwned=true;
             io.say("RECOVER");
-            Settings s=io.inspect();
+            Settings s=inspect(io);
             io.say(s.summary());
             require(s.sole,"SINGLE");
-            require(s.original() || s.staging() || s.high(),"CONFLICT");
+            require(s.known(),"CONFLICT");
             invoked=effect=quality=true;
         }catch(Exception e){reason=error(e);}
         finally{finish();}
@@ -182,11 +174,11 @@ final class Plan {
             try{
                 Settings s=io.inspect();
                 if(!s.known())return false;
-                if(s.high()){
+                if(s.quality==1){
                     if(!quality || hiSent)return false;
                     hiSent=true;
                     io.say("HIGH_BACK");
-                    try{io.quality(false);}catch(IOException unclear){io.say("RECHECK");}
+                    try{io.restoreQuality();}catch(IOException unclear){io.say("RECHECK");}
                     io.reconnect();
                     continue;
                 }
@@ -194,7 +186,7 @@ final class Plan {
                     if(!effect || effectSent)return false;
                     effectSent=true;
                     io.say("DSP_BACK");
-                    io.effect(true);
+                    io.restoreTracking();
                 }
                 // Read the original fields twice, even if the phone reported
                 // success immediately, to catch delayed earbud transitions.
@@ -231,7 +223,7 @@ final class Plan {
             if(!ear)io.say("PENDING EAR");
         }
         if(invoked){
-            try{verified=io.confirm();}catch(Exception e){verified=false;}
+            try{verified=io.confirm(recovering);}catch(Exception e){verified=false;}
             if(!verified)io.say("PENDING PROFILES");
         }
         boolean ok=closed && phone && ear && verified && app && (!recovering || reason==null);

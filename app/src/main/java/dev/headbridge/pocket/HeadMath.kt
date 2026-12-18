@@ -56,7 +56,12 @@ internal data class Rotation(val w: Double, val x: Double, val y: Double, val z:
 }
 internal data class Angles(val right: Double, val up: Double)
 internal data class Head(val q: Rotation, val time: Long, val generation: Int)
-internal data class CameraPose(val yaw: Double, val pitch: Double, val time: Long, val jam: Boolean = false) {
+internal data class CameraPose(val yaw: Double, val pitch: Double, val time: Long,
+                               val jam: Boolean = false, val lens:Angles?=null,
+                               val feedbackEpoch:Long=0) {
+    // Same datagram and clock. This heading has an arbitrary local zero.
+    val handleYaw get()=lens?.let { wrap(it.right-yaw) }
+    val handleUp get()=lens?.let { wrap(it.up+pitch) }
     fun valid(now: Long) = now-time in 0..CAMERA_TTL && !jam && yaw.isFinite() && pitch.isFinite() && abs(pitch)<=180.01
 }
 
@@ -143,6 +148,21 @@ internal class HeadWindow {
         cancelCenter()
         baseline = MeanRotation().apply{ recent.forEach{add(it.q)} }.mean() ?: return false
         return true
+    }
+    /** Quaternion at the camera report, bounded to this continuous epoch. */
+    fun at(time:Long):Rotation?{
+        var left:Head?=null
+        for(b in recent){
+            if(b.time==time)return b.q
+            if(b.time<time){left=b;continue}
+            val a=left?:return b.q.takeIf{b.time-time<=24*MS}
+            if(b.time-a.time>75*MS)return null
+            val u=(time-a.time).toDouble()/(b.time-a.time)
+            val v=if(a.q.w*b.q.w+a.q.x*b.q.x+a.q.y*b.q.y+a.q.z*b.q.z<0)-u else u
+            return Rotation((1-u)*a.q.w+v*b.q.w,(1-u)*a.q.x+v*b.q.x,
+                (1-u)*a.q.y+v*b.q.y,(1-u)*a.q.z+v*b.q.z).unit()
+        }
+        return left?.takeIf{time-it.time in 0..24*MS}?.q
     }
     fun angles(now: Long): Angles? {
         val h = last ?: return null

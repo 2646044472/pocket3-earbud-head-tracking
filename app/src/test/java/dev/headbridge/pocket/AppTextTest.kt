@@ -7,13 +7,13 @@ import org.junit.Test
 class AppTextTest {
     @Test fun languageChangeUpdatesBothProfilesAndCueSequence() {
         assertFalse(words.english)
-        assertEquals("随望", words.appName)
+        assertEquals("Vela", words.appName)
         assertEquals("自然", Response.NORMAL.caption)
         assertEquals("向右转头", X3Check.prompts[1])
         val duration = X3Check.total
         try {
             chooseEnglish(true)
-            assertEquals("SuiWang", words.appName)
+            assertEquals("Vela", words.appName)
             assertEquals("Natural", Response.NORMAL.caption)
             assertEquals("Turn right", X3Check.prompts[1])
             assertEquals("Step 2 of 7", words.progress(2, 7))

@@ -1,79 +1,82 @@
-# Hardware guide
+# Hardware guide · Vela 0.7.7
 
-[Home](../README.md) · [Testing without devices](testing.md)
+[Home](../README.md) · [中文指南](zh.md) · [Tests](testing.md)
 
-First check that the earbuds deliver **current, changing samples**. Leave the camera disconnected until both axes calibrate. This is a development build with no published APK. The camera loop still needs physical testing.
+Use a phone, earbuds and camera you control. The app runs on Android API 29+, but motion input depends on hardware, firmware and OS permissions. The optional setup helper is specific to **Xiaomi 15 Pro** (`haotian`), API 37 and the primary phone user. Keep the original signing key for upgrades. End tracking and check cleanup before installing over an existing version.
 
-## 1. Check the X3 directly
+## Phone setup
 
-**Interface language.** On first launch SuiWang uses Simplified Chinese. Before connecting, tap the top-right sliders, then **English**. Switching languages keeps your unsaved edits. Tap **Save settings** to apply any tracking changes. The following instructions use the English labels.
+Wear both Enco X3 buds. Connect them only to this phone and select them as the sole Bluetooth media output. Allow Nearby devices. If the operating system exposes the tracker directly, try **Enco X3 → Read live motion** with music or the silent track. Turn your head gently and check that new angles arrive.
 
-Build the [Android app](../README.md) and install your own signed build. If an earlier build is installed, keep the same signing key. Never remove an existing installation during an active or unconfirmed preparation session.
+| Setting | Observed on the test phone |
+| --- | --- |
+| AAC and LHDC v5 | Both delivered changing samples. AAC also worked when the motion channel had to be reconnected. |
+| Hi-Res | Both states worked. Normal setup leaves the setting alone. |
+| Earbud spatial effect | Both off and head tracking worked. HeyMelody remained in the background. |
+| Phone spatial audio | Off in all comparisons. Turn it off before reconnecting motion input. It is left alone when reusing a working input. |
+| Headset call profile | Required for the tested path to re-establish the motion channel. Avoid calls during this step. |
 
-Wear both buds, connect them only to your phone, select the X3 for media, and keep audio playing. Open **Enco X3 → Read live motion** and grant Nearby devices access when prompted. Make a small turn and return to center. A live frequency and changing angles are useful evidence. A Bluetooth connection, a visible sensor, or a cached value alone tells you little about fresh motion.
+These are individual observations from one phone and headset using a test helper with the earlier app reader. They do not establish compatibility for every combination or firmware.
 
-If this works, skip to step 3. If it fails on a different phone, record the result. The Android app has a minimum SDK of 29, but head-tracker availability depends on the phone, its OS and earbud firmware.
+If the system hides the sensor, start [official Shizuku](https://shizuku.rikka.app/guide/setup/) using its documented ADB method. Grant access only to trusted apps. Choose **Phone setup · Shizuku** in Vela. A running service can work away from a computer with wireless debugging off. After a reboot or service exit, start Shizuku again via wireless debugging or USB. The OS may request a new pairing.
 
-## 2. Optional Xiaomi USB preparation
+1. Vela checks the bonded device and the media route. It reuses the HID motion input if connected. Otherwise a short capability exchange on the headset call profile can briefly interrupt call audio. Normal setup skips the proprietary settings connection and makes no codec, sound effect or Hi-Res edits.
+2. If the phone lists a single X3 tracker but hides it from apps, the helper temporarily requests the system head-tracker test setting. **Other apps on the phone may be able to read head motion during this time.**
+3. Keep Vela open and turn gently. The silent audio track helps keep the media path active. Actual rotation comes from Android `TYPE_HEAD_TRACKER`. Two sampling windows each require at least ten fresh readings and three changes. A visible Bluetooth device or a repeated last angle cannot pass on its own.
 
-This experimental tool checks for a **Xiaomi 15 Pro** (`haotian`, API 37, primary Android user 0), one authorized physical USB device, and a paired Enco X3. Only use a computer, phone and earbuds you control.
+Phone setup has no fixed countdown. A phone-side watchdog checks that the session is still attended by the app. Tap **End & restore** after use and check the result. If interrupted, check the status before trying again.
 
-> **Before you start** — The tool temporarily disconnects the headset call profile, changes earbud sound processing and Hi-Res, requests phone spatial processing, and plays an all-zero multichannel audio track. If the system hides the head tracker, the session may briefly grant **other apps on the phone** access to head motion via a timed system test setting. Avoid calls during setup and recovery. If these changes are unsuitable, skip the tool and use the emulator.
+## Preview, calibration and pairing
 
-### Build the companion
+- Open settings from the top right to switch from Simplified Chinese to English while disconnected.
+- For initial **Precision calibration**, place the phone at eye height with the screen facing you. Look ahead, right, up, left and down. Move about 20° per cue and hold briefly. Keep one face in view. The bundled face detector estimates pose locally. Vela saves the fitted axes and agreement summary, records no audio and saves no images. Reuse the last successful fit in later sessions. A failed attempt leaves it intact.
+- Secure the Pocket 3 with the handle facing forward. Give the gimbal room, select Follow mode, turn off subject tracking and close other camera control apps. Release the joystick. Select your camera, confirm pairing on the camera screen and allow Android to join the camera Wi-Fi. Bluetooth handles discovery and pairing. The real-time link uses Wi-Fi. Internet traffic may move to mobile data.
+- Once paired, select **Connect last Pocket 3 at the same time** and optionally **One-tap setup next time**. Starting setup never starts tracking or recording.
+- Face forward and tap **Recenter** to align the head and handle references and request physical recentering. With no positive acknowledgement, a successfully sent request and stable fresh reports may establish current framing. Check the preview as this does not prove mechanical zero.
 
-On Linux, set `ANDROID_HOME` and include platform-tools in `PATH`. Use the same checkout for the Android app and the helper. Build `:app:assembleRelease`, sign `app/build/outputs/apk/release/app-release-unsigned.apk` locally with your own key, and make the resulting single signed APK available as `dist/SuiWang.apk`. Create `dist/` first. Do not share your keystore.
+## Tracking and recovery
+
+The default **Chest** profile subtracts estimated handle motion from earbud motion. Check that turning your head and chest together brings the relative angle near zero once settled. Look to the side separately and the target should hold that angle. The phone's orientation is ignored. Recenter manually if drift develops.
+
+| Profile | Pan target | Tilt target | Reference |
+| --- | --- | --- | --- |
+| Chest | ±43° | ±40° | Pocket 3 handle and X3 |
+| Quick | ±60° | ±34° | X3 relative to its origin |
+| Natural and Smooth | ±30° | ±17° | X3 relative to its origin |
+
+Gain is adjustable from 0.30× to 1.20×. At the default 1.00× a 20° turn requests 20° pan. With the optional 10% tilt boost, a 20° nod requests 22° tilt. These are target angles. Physical travel, stabilization and latency can change the image. Pocket 3 pan travel is asymmetric. See [DJI specifications](https://www.dji.com/osmo-pocket-3/specs).
+
+Start with small movements on level ground. Check the green target against the gold feedback ring. Tap **Start tracking**, then confirm if prompted. Only lock the screen after tracking starts with **Pocket mode** and notifications enabled. In foreground-only mode leaving the app stops control. Use the camera's own record button for video.
+
+- At the framing edge Vela blocks outward motion on the affected axis. It can drive inward as the desired view returns. A real jam, persistent wrong direction or an unsafe reading stops tracking.
+- A brief feedback gap first releases the stick. After a longer interruption, Chest mode can retry the same camera. Automatic continuation of a previously started session requires an uninterrupted X3 stream, the same camera session and a consistent original center. At least four distinct fresh reports over 215 ms or more must pass within eight seconds. A Wi-Fi approval prompt can still require user interaction.
+- Losing X3 can trigger a reader retry. It cannot restart the gimbal. When alignment is lost, face forward, tap **Recenter**, check the preview and start manually. The saved calibration remains available.
+- **Stop tracking** or **Cancel reconnect** also works from the tracking notification. A manual stop stays stopped. It releases control and leaves the lens where it is. **End & restore** closes the setup session. Keep the earbuds connected until cleanup is confirmed.
+
+Do not test limits on a moving vehicle or ride. Avoid impact, moisture and loose mounts. This setup has no high-impact validation.
+
+## Optional USB companion
+
+Use one authorized USB phone, Linux, Python 3.10+, the Android SDK and platform-tools. Build the app and helper from one checkout. Sign the release locally with a private key.
 
 ```sh
 mkdir -p dist
 ./gradlew :app:assembleRelease
-# Sign the release locally and place the signed APK at dist/SuiWang.apk.
-"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify dist/SuiWang.apk
-bash prepare/build.sh dist/pilot.jar
-python3 prepare/pack.py dist/SuiWang.apk dist/pilot.jar dist/SuiWang.pyz
-python3 dist/SuiWang.pyz --doctor
+# Sign app/build/outputs/apk/release/app-release-unsigned.apk as dist/Vela.apk.
+"$ANDROID_HOME/build-tools/35.0.0/apksigner" verify dist/Vela.apk
+python3 prepare/pack.py dist/Vela.apk app/build/velaAssets/vela/pilot.jar dist/Vela-USB.pyz
+python3 dist/Vela-USB.pyz --doctor
 ```
 
-`--doctor` checks local package checksums and the ADB path without contacting a device. The zipapp contains the APK and helper. Build it yourself from reviewed sources. For the optional GTK 3 UI, use a Python 3.10+ installation with PyGObject and run `python3 dist/SuiWang.pyz --window`.
+`--doctor` checks the package and ADB path without contacting a device. Add `--language zh` to the pack command for Chinese, or set `SUIWANG_LANG=zh` at runtime. The optional GTK 3 interface requires PyGObject.
 
-The companion defaults to English. Pass `--language zh` to `prepare/pack.py` to build a Chinese bundle, or set `SUIWANG_LANG=en` or `SUIWANG_LANG=zh` when launching a bundle. This choice is separate from the phone's setting.
-
-### Start a timed session
-
-<p align="center"><img src="images/setup.png" width="480" alt="SuiWang Setup showing the USB connection instructions, session length and restore controls"></p>
-
-*The optional desktop tool runs locally. Select **Check earbuds** for a read-only check of earbud preferences.*
-
-1. Keep the screen unlocked. Choose LHDC v5, turn off global spatial audio on the phone, and check that the headset call profile is connected. In HeyMelody, select head tracking with Hi-Res and game mode off. Close HeyMelody and the Bluetooth detail page. Use only the X3 for media.
-2. Run `python3 dist/SuiWang.pyz --check`. It stages a temporary helper on the phone and reads the settings without changing earbud preferences. If the reported starting state is wrong, check it manually before continuing.
-3. Run `python3 dist/SuiWang.pyz --prepare --minutes 10`. Read the prompt before confirming. The tool can install or update its bundled APK. Confirm installation and permissions on the phone. Keep SuiWang visible and move your head gently when prompted.
-4. The tool checks fresh samples again after restoring the phone's call profile and global spatial setting. Wait for **Live motion confirmed** in the setup log before unplugging USB. The phone keeps time independently. The 10, 20 or 60 minute window includes setup and calibration. Unplugging the cable does not end it.
-
-## 3. Verify each axis before controlling anything
-
-Face a fixed mark, then tap **Calibrate**. Follow the seven cues over roughly 15 seconds. Pause at each pose and use the same forward direction each time. Repeat after any reconnection.
-
-Test right, left, up and down separately while looking at the preview. Check that the green target follows each direction and settles near center. If the two directions collapse onto the same axis, one stays at zero or motion stalls, stop here. Share only an [aggregate report](../CONTRIBUTING.md).
-
-### Tune the preview
-
-Tap the row showing the response and gain. **Natural** at **0.75×** maps a 20° turn to a 15° target. **Reset** selects these defaults, clears axis reversals and returns to foreground mode. Review the preview and tap **Save settings** to apply. A saved background preference requires notifications and never arms the camera by itself. Locking the phone always ends tracking.
-
-## 4. First Pocket 3 test
-
-- Secure the camera with space for the gimbal to move. Choose Follow mode and close other camera control apps. Select your camera under **Osmo Pocket 3**, approve pairing on the camera and join the camera Wi-Fi when prompted.
-- Wait for stable feedback. Use foreground mode and a low gain such as 0.50×. Face forward and tap **Start tracking → Confirm start**. Start with small movements on one axis at a time. The gold ring represents measured movement relative to the start. If motion is unexpected, tap **Stop tracking**.
-- A stop requests neutral controls. It does not send a return-to-center command. The physical stop time remains unmeasured. Losing fresh input or feedback, or locking the screen, stops tracking. Reconnecting requires another manual start. Background use is opt-in and includes a stop notification.
-
-## 5. End and verify
-
-Stop tracking first. If you used the companion, keep both earbuds connected, tap the timer or **Enco X3 → End & restore**, confirm **End & restore**, and wait for the result before closing the case. If interrupted, reconnect USB and check **Status**. Verify the phone and earbud settings directly if there is no restoration confirmation.
-
-| Command after `python3 dist/SuiWang.pyz` | Effect |
+| Argument to `python3 dist/Vela-USB.pyz` | Effect |
 | --- | --- |
-| `--status` | Show the current or last session state. |
 | `--install` | Install or update the bundled app only. |
-| `--end` | Request a stop and wait for the restoration result. |
-| `--recover` | After confirmation, restore the **fixed test baseline**. |
+| `--prepare --minutes 10` | Confirm a timed session. Supported durations are 10, 20 and 60 minutes, including setup. Wait for live motion before unplugging. |
+| `--end` | Request cleanup and wait for the result. |
+| `--status` | Show the current or last session state. |
+| `--check` | Read earbud preferences for diagnostics. A busy settings connection can fail here without blocking regular setup. |
+| `--recover` | After confirmation, apply the legacy fixed test preferences. |
 
-Use `--recover` only if the intended baseline is Hi-Res **off**, earbud head tracking **on**, normal headset calls, and global spatial audio **off**. If prompted, switch off global spatial audio manually first. Recovery cannot infer custom preferences. It leaves the codec, game mode and Bluetooth pairing alone. A missing confirmation means the outcome is unknown.
+**Only use `--recover` if you want the legacy baseline.** It turns Hi-Res off, selects earbud head tracking and checks call audio. Turn phone spatial audio off first. It cannot infer personal sound preferences. Ordinary setup and shutdown skip these writes. A missing restoration confirmation means the outcome is unknown.

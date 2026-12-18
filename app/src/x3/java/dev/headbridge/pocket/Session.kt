@@ -29,6 +29,29 @@ internal class Session(val app:Application){
     private var queued=false
     private var lastPaint=0L
     private val follower=Follower()
+    private val chest=ChestReference()
+    // Calibration axes are reusable. A time-paired neutral direction is
+    // not transferable across two different camera or headset epochs.
+    private var needsPairZero=false
+    private var recovery:FollowRecovery?=null
+    val reconnecting get()=recovery!=null
+    private data class Anchor(val pose:CameraPose,val ref:Rotation,val head:Angles,val generation:Int)
+    private var checkpoint:Anchor?=null
+    private var lastControl=0L
+    private var recoveredCamera=0
+    private var reconnectCount=0
+    private val earRetry=ReaderRetry()
+    private var readerPending:X3Reader?=null
+    private var readerAttempts=0
+    private val linkNotice get()=if(words.english)"Reconnecting · motion paused" else "正在重连，云台已暂停"
+    val followNotice get()=if(reconnecting)linkNotice else words.notificationTitle
+    var refreshNotice:(()->Boolean)?=null
+    val alignAfterLoss get()=usesMount && needsPairZero && cameraReady && stream.calibrated && live
+    private fun invalidatePair(){
+        if(chest.aligned && usesMount && hasInput && !setupBusy)needsPairZero=true
+        chest.reset()
+        resetPreview()
+    }
     private val previewFilter=TargetFilter()
     private var previewAt=0L
     private var preview:Angles?=null
@@ -40,9 +63,57 @@ internal class Session(val app:Application){
     private var camera:Gimbal?=null
     private var cameraEpoch=0L
     private var origin:CameraPose?=null
+    private var home:HomeWindow?=null
+    val homing get()=home!=null
+    private var lastDevice:String?=null
+    val knowsCamera get()=prefs.contains("velaCamera")
+    val savedAccuracy get()=prefs.getString("velaAccuracy",null)
+    private val join=ParallelJoin()
+    private var search:CameraPicker?=null
+    private var userStart:Long?=null
+    private var startTime=0L
+    private var earMs=-1L
+    private var cameraMs=-1L
+    private var bothMs=-1L
+    val findingCamera get()=search!=null
+    fun planJoin(enabled:Boolean){
+        userStart=SystemClock.elapsedRealtime()
+        cancelJoin()
+        if(enabled && knowsCamera && visible && !busy && !hasCamera && !setup.managed)
+            join.request(SystemClock.elapsedRealtime())
+    }
+    fun cancelJoin(){
+        join.cancel()
+        search?.close();search=null
+    }
+    private fun scanLastCamera(now:Long){
+        if(!join.valid(setup,now)){
+            if(search!=null)cancelJoin()
+            return
+        }
+        if(!visible || busy || hasCamera || search!=null || stream.testing || !join.scan(setup,now))return
+        lateinit var picker:CameraPicker
+        picker=CameraPicker(app,{device->
+            if(search===picker && visible && !busy && !hasCamera && !stream.testing &&
+                join.claim(setup,SystemClock.elapsedRealtime(),remembered(device.key))){
+                cancelJoin()
+                connect(device)
+            }
+        },{
+            if(search===picker)search=null
+        })
+        search=picker
+        picker.start()
+    }
+    private fun markTime(label:String,now:Long):Long{
+        val elapsed=now-startTime
+        android.util.Log.i("VelaSetup","$label $elapsed ms")
+        return elapsed
+    }
+    fun remembered(key:String)=prefs.getString("velaCamera",null)==key
     private var readerMessage=words.inputIdle
     private var cameraMessage=words.cameraIdle
-    var stream=X3Stream()
+    var stream=X3Stream(X3Axes.decode(prefs.getString("velaAxes1",null)))
         private set
     val setup=X3Run(prefs.getBoolean("x3ReturnPending",false))
     private var visible=false
@@ -59,21 +130,29 @@ internal class Session(val app:Application){
     private var starting:StartWindow?=null
     val pendingStart get()=starting!=null
     var serviceReady=false
-    var gain=prefs.getFloat("x3Gain",.75f).toDouble().takeIf{it in .3..1.2}?:.75
+    // Start on Chest after upgrade. Subsequent explicit choices persist.
+    var response=Response.entries.firstOrNull { it.name==prefs.getString("velaProfile",null) }
+        ?:Response.CHEST
         private set
-    var response=Response.entries.firstOrNull { it.name==prefs.getString("response",null) }?:Response.NORMAL
+    // Chest is a physical angle match by default. Keep old gain for
+    // other profiles; remember later explicit changes to Chest separately.
+    fun gainFor(r:Response)=savedGain(prefs.getFloat(if(r==Response.CHEST)"velaChestGain" else "velaGain",1f))
+    var gain=gainFor(response)
         private set
+    var pitchPlus=prefs.getBoolean("velaPitchPlus",true)
+        private set
+    val verticalGain get()=tiltGain(gain,response,pitchPlus)
     var reverseYaw=prefs.getBoolean("x3ReverseYaw",false)
         private set
     var reversePitch=prefs.getBoolean("x3ReversePitch",false)
         private set
     val active get()=follower.active
-    val busy get()=active || pendingStart
+    val busy get()=active || pendingStart || reconnecting
     val setupBusy get()=setup.waiting || setup.phase==X3Run.Phase.ENDING
     val phase get()=setup.phase
     val live get()=stream.live(System.nanoTime())
-    val centered get()=stream.centered && live
-    val stable get()=stream.ready(System.nanoTime())
+    val centered get()=stream.centered && live && !(usesMount && needsPairZero)
+    val stable get()=stream.verified && stream.fresh(System.nanoTime())
     val hasInput get()=reader!=null
     val subscribed get()=reader?.subscribed==true
     val checkingInput get()=reader?.checking==true
@@ -81,19 +160,30 @@ internal class Session(val app:Application){
     val hasCamera get()=pocket!=null || camera!=null
     val cameraReady get()=camera?.healthy(System.nanoTime())==true
     val actual get()=camera?.pose?.takeIf{it.valid(System.nanoTime())}
-    val canCheck get()=live && !busy && !stream.centering && !setupBusy && !stream.testing
-    val shownTarget get()=if(!live)null else if(active)follower.smoothed else preview
+    val canCheck get()=!homing && live && !busy && !stream.centering && !setupBusy && !stream.testing
+    val shownTarget get()=if(!live)null else if(homing)Angles(0.0,0.0) else if(active)follower.smoothed else preview
     val measured:Angles? get(){
         val p=actual?:return null
         val base=origin?:return null
         return Angles(p.yaw-base.yaw,wrap(base.pitch-p.pitch))
     }
-    val current:Angles? get()=stream.angles(System.nanoTime())?.let{
-        Angles(if(reverseYaw)-it.right else it.right,if(reversePitch)-it.up else it.up)
+    val usesMount get()=response==Response.CHEST
+    val mountReady get()=usesMount && !reconnecting && chest.aligned && !chest.waiting && cameraReady
+    private fun matchChest(p:CameraPose?,now:Long){
+        if(!usesMount || needsPairZero || !stream.calibrated || !hasCamera){chest.reset();return}
+        chest.update(stream.reference,p,now)
     }
-    val canStart get()=hasInput && cameraReady && centered && stable && stream.calibrated && !busy &&
-        !stream.testing && !setupBusy && !stream.centering && visible && !setup.needsCheck
+    private fun gaze(now:Long):Angles?=if(reconnecting || (usesMount && needsPairZero))null else stream.angles(now)?.let{ raw->
+        val angle=if(!usesMount || !chest.aligned)raw else
+            chest.relative(raw,stream.last!!.time,chest.sampleTime?.let(stream::anglesAt))
+        Angles(if(reverseYaw)-angle.right else angle.right,if(reversePitch)-angle.up else angle.up)
+    }
+    val current get()=gaze(System.nanoTime())
+    val canStart get()=!homing && hasInput && cameraReady && (!usesMount || mountReady) && centered && stable && stream.calibrated && !busy &&
+        !stream.testing && !setupBusy && !stream.centering && visible && !setup.needsCheck &&
+        (!usesMount || actual?.inChestRange()==true)
     val headsetText:String get()=when {
+        earRetry.pending && !live->if(words.english)"Restoring X3 motion…" else "正在恢复 X3 头姿…"
         phase==X3Run.Phase.PREPARE->words.checkingEarbuds
         phase==X3Run.Phase.RECONNECT->words.reconnecting
         phase==X3Run.Phase.PRIME->if(live)words.validatingMotion else words.subscribing
@@ -103,8 +193,34 @@ internal class Session(val app:Application){
         setup.needsCheck->words.motionOff
         else->readerMessage
     }
-    val pocketText get()=if(cameraReady)words.cameraLive else camera?.feedbackIssue?:cameraMessage
+    val pocketText get()=when {
+        reconnecting && cameraReady->if(words.english)"Verifying original center…" else "正在核对原来的零点…"
+        reconnecting || pocket?.reconnecting==true->if(words.english)"Reconnecting to Pocket 3…" else "正在重连原来的 Pocket 3…"
+        findingCamera -> if(words.english)"Finding your Pocket 3…" else "正在寻找上次的 Pocket 3…"
+        homing -> if(words.english)"Checking recenter…" else "正在核对回正反馈…"
+        mountReady -> {
+            val degrees=chest.delta.roundToInt()
+            val pan=if(degrees>0)"+$degrees°" else "$degrees°"
+            if(words.english)"Handle $pan  ·  Turn compensation" else "机身 $pan  ·  转身补偿中"
+        }
+        cameraReady -> words.cameraLive
+        else -> camera?.feedbackIssue?:cameraMessage
+    }
+    val nearCenter get()=current?.let{abs(it.right*gain)<12 && abs(it.up*verticalGain)<10}==true
     val guide:String get()=when{
+        reconnecting->if(words.english)"Motion paused. Will resume only if the same center is verified."
+            else "云台已暂停，核对原来的零点后自动继续"
+        earRetry.pending && !live->if(words.english)"Reconnecting X3. Gently turn your head."
+            else "正在恢复 X3 头姿，戴好耳机轻轻转头"
+        homing->if(words.english)"Recentering Pocket 3…" else "正在回正云台和头姿…"
+        alignAfterLoss->if(words.english)"Calibration kept. Face forward and recenter after reconnect."
+            else "精校已保留，重新连接后请面朝前方点回正"
+        usesMount && cameraReady && centered && stream.calibrated && !mountReady ->
+            if(chest.failed(System.nanoTime()))words.mountLost else words.mountWaiting
+        active && follower.recovering ->
+            if(words.english)"Following back into frame" else "正在平稳追回当前视角"
+        active && response.fast && (abs(follower.target.right)>=response.panLimit || abs(follower.target.up)>=response.tiltLimit) ->
+            if(words.english)"At framing limit · still tracking" else "已到取景边缘，仍在跟随"
         active && background->words.lockStops
         active->words.leavingStops
         pendingStart && background && !serviceReady->words.enablingBackground
@@ -118,11 +234,16 @@ internal class Session(val app:Application){
         !live && waitingTooLong()->words.keepPlaying
         !live->words.firstInput
         !stream.verified->words.turnGently
+        usesMount && needsPairZero && !hasCamera->words.readyToPair
+        usesMount && needsPairZero && !cameraReady->pocketText
         !centered->words.autoCenter
         !stream.calibrated->words.previewFirst
         !hasCamera->words.readyToPair
         !cameraReady->pocketText
+        usesMount && actual?.inChestRange()==false->
+            if(words.english)"Handle off axis. Recenter first." else "云台偏转较大，先点回正"
         !stable->words.faceForward
+        !nearCenter->if(words.english)"Preview is off center. Recenter before starting if needed." else "当前有偏转，可先回正，或按预览角度开始"
         else->words.readyToStart
     }
     private fun waitingTooLong()=System.nanoTime()-openedAt>3500*MS
@@ -130,7 +251,7 @@ internal class Session(val app:Application){
         Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED
     private val screen=object:BroadcastReceiver(){
         override fun onReceive(c:Context,i:Intent){
-            if(i.action==Intent.ACTION_SCREEN_OFF){
+            if(i.action==Intent.ACTION_SCREEN_OFF && !((active || reconnecting) && background && serviceReady)){
                 stop(words.screenOff)
                 release()
             }
@@ -146,6 +267,7 @@ internal class Session(val app:Application){
         visible=value
         ui.removeCallbacks(idleRelease)
         if(!value){
+            search?.close();search=null
             stream.cancelCenter()
             if(stream.testing)stream.cancelCheck()
             if(busy && (pendingStart || !background || !serviceReady))stop(words.leftScreen)
@@ -162,18 +284,47 @@ internal class Session(val app:Application){
         }
     }
     private fun lost(message:String,clear:Boolean=true){
-        if(busy)stop(message)
+        val retry=hasInput && stream.valid>0 && !setupBusy && !setup.needsCheck && !pendingStart
+        if(busy || homing)stop(message)
+        if(retry){
+            earRetry.lost(SystemClock.elapsedRealtime())
+            if(!visible){ui.removeCallbacks(idleRelease);ui.postDelayed(idleRelease,if(setup.managed)30_000 else 12_000)}
+        }
         if(clear){stream.cut();tone?.close();tone=null}
-        resetPreview()
+        invalidatePair()
         readerMessage=message
         if(alert.isBlank() || alert.startsWith(words.holdStill))alert=""
         wake()
+    }
+    private fun retryReader(now:Long){
+        val previous=reader?:return
+        if(!earRetry.pending)return
+        if(stream.fresh(now) || !canRead() || setupBusy || setup.needsCheck){
+            earRetry.clear()
+            return
+        }
+        if(busy || readerPending!=null || stream.testing || !earRetry.retry(SystemClock.elapsedRealtime()))return
+        // A bound service can stay alive with a dead SensorManager
+        // subscription. Retire only this reader and give its process time
+        // to exit. Keep the setup lease and the stored calibration axes.
+        val next=previous.replacement()
+        previous.close()
+        reader=next;readerPending=next;readerAttempts++
+        ui.postDelayed({
+            if(reader!==next || readerPending!==next)return@postDelayed
+            readerPending=null
+            if(setupBusy || setup.needsCheck || !canRead()){next.close();return@postDelayed}
+            openedAt=System.nanoTime()
+            try{next.start()}catch(_:Exception){next.close();readerMessage=words.inputStartFailed}
+            wake()
+        },520)
     }
     /** Only called by the real sensor owner. Event arrays do not cross a thread boundary. */
     private fun frame(v:FloatArray,age:Long,now:Long,reset:Boolean){
         when(stream.event(v,age,now,reset)){
             X3Stream.Event.RESET -> lost(words.resetMotion,false)
             X3Stream.Event.ACCEPTED -> {
+                earRetry.clear()
                 if(alert==words.waitingValid || alert==words.noData)alert=""
                 if(stream.valid==1)wake()
             }
@@ -181,9 +332,17 @@ internal class Session(val app:Application){
         }
     }
     private fun tick(now:Long) {
+        if(cameraReady)lastDevice?.let{prefs.edit().putString("velaCamera",it).apply();lastDevice=null}
         if(setup.managed){
             val old=phase
-            setup.poll(SystemClock.elapsedRealtime())
+            val elapsed=SystemClock.elapsedRealtime()
+            setup.poll(elapsed)
+            scanLastCamera(elapsed)
+            if(startTime!=0L && phase!=X3Run.Phase.ENDING){
+                if(earMs<0 && phase==X3Run.Phase.ACTIVE)earMs=markTime("X3",elapsed)
+                if(cameraMs<0 && cameraReady)cameraMs=markTime("Pocket",elapsed)
+                if(bothMs<0 && canStart)bothMs=markTime("Ready",elapsed)
+            }
             if(old!=phase && (phase==X3Run.Phase.ENDING || phase==X3Run.Phase.VERIFY)){
                 if(busy)stop(words.setupEnded)
                 dropInput()
@@ -192,16 +351,79 @@ internal class Session(val app:Application){
             }
         }
         if(stream.timeout(now))lost(words.motionInterrupted,false)
+        retryReader(now)
         when(stream.update(now)){
             HeadWindow.Center.READY->{resetPreview();if(!busy && alert.startsWith(words.recenter))alert=""}
             HeadWindow.Center.EXPIRED->alert=words.recenterTimeout
             else->Unit
         }
+        val motionPose=camera?.pose
+        val readAt=System.nanoTime()
+        if(active && usesMount && !homing && checkpoint!=null && (
+            readAt-lastControl>=LEASE || motionPose==null || readAt-motionPose.time>=CAMERA_TTL ||
+            motionPose.feedbackEpoch!=checkpoint?.pose?.feedbackEpoch || camera?.healthy(readAt)!=true)){
+            pauseForCamera(camera,readAt)
+        }
+        recovery?.let{resumeWhenVerified(it);return}
+        matchChest(motionPose,maxOf(now,System.nanoTime()))
+        if(usesMount && chest.failed(System.nanoTime())){
+            // A feedback stream can restart on the same socket. Never
+            // treat the first recovered look as the new straight ahead.
+            invalidatePair()
+            if(busy || homing)stop(words.mountLost)
+            return
+        }
+        home?.let { attempt->
+            val g=camera
+            val p=g?.pose
+            if(g==null || (active && (!stream.fresh(now) || !stream.calibrated))){
+                stop(words.feedbackLost);return
+            }
+            when(val outcome=attempt.poll(now,g.centerAck,p,g.healthy(now),g.homeSent)){
+                HomeWindow.State.WAIT->return
+                HomeWindow.State.PREVIEW,HomeWindow.State.FAILED->{
+                    val steady=outcome==HomeWindow.State.PREVIEW
+                    val note=when {
+                        g.centerAck<0 -> if(words.english)"Camera rejected recenter" else "相机未接受回正，请检查相机模式"
+                        !steady -> if(words.english)"Camera unsettled. Hold steady and retry." else "云台反馈未稳定，请握稳后再点回正"
+                        active -> if(words.english)"No camera ACK. Check framing and tap Start." else "跟随已暂停，未收到回执。确认构图后点开始"
+                        else -> if(words.english)"No camera ACK. Check framing before starting." else "云台已停稳，未收到回执。确认构图后可开始"
+                    }
+                    stop(note)
+                    return
+                }
+                HomeWindow.State.READY,HomeWindow.State.REBASE->{
+                    home=null
+                    val rebase=outcome==HomeWindow.State.REBASE
+                    if(active){
+                        // Keep the head and handle zero captured at the tap.
+                        // A glance while the camera settles is intentional.
+                        if(!stream.verified || !stream.centered || (usesMount && !mountReady)){
+                            stop(if(usesMount && !mountReady)words.mountLost else words.motionLost)
+                            return
+                        }
+                        val base=if(usesMount && !rebase)p?.forward() else p
+                        if(p==null || base==null || !g.arm(now,usesMount) ||
+                            !follower.arm(p,now,false,response,base,pitchPlus)){
+                            stop(words.feedbackExpired);return
+                        }
+                        origin=base
+                    }
+                    alert=if(rebase){
+                        if(words.english)"Using settled camera position" else "已按稳定后的镜头方向对齐"
+                    }else if(words.english)"Camera centered" else "云台已回正"
+                    android.util.Log.i("VelaSetup",if(rebase)"Recenter: settled" else "Recenter: confirmed")
+                    val notice=alert
+                    ui.postDelayed({if(alert==notice && !homing)alert=""},2000)
+                    resetPreview()
+                }
+            }
+        }
         starting?.let { attempt ->
             val frame=stream.last
             val pose=camera?.pose
             val checkedAt=System.nanoTime()
-            if(!visible || !stream.calibrated || !stream.ready(checkedAt) || !cameraReady ||
+            if(!visible || !stream.calibrated || !stream.fresh(checkedAt) || !cameraReady ||
                 setupBusy || setup.needsCheck || frame==null || pose==null){
                 stop(words.conditionsChanged)
                 return
@@ -214,23 +436,97 @@ internal class Session(val app:Application){
             }
             return
         }
-        val angle=current
+        val angle=gaze(System.nanoTime())
         if(active){
             val g=camera
-            val p=g?.pose
+            val p=motionPose
             val stamp=stream.last?.time?:0L
             val sentAt=System.nanoTime()
-            val output=follower.tick(angle,stamp,p,sentAt,gain)
+            val output=follower.tick(angle,stamp,p,sentAt,gain,usesMount && !mountReady)
             val home=origin
             if(active && p!=null && home!=null)stats?.update(sentAt,stamp,p.time,follower.smoothed,
-                Angles(p.yaw-home.yaw,wrap(home.pitch-p.pitch)))
+                Angles(p.yaw-home.yaw,wrap(home.pitch-p.pitch)),follower.waitingForSample,follower.recovering)
             if(!active)stop(g?.feedbackIssue?:follower.state)
-            else if(!stream.calibrated || g==null || p==null || !g.move(output,sentAt,stamp,p.time))stop(words.feedbackExpired)
+            else if(!stream.calibrated || g==null || p==null)stop(words.feedbackExpired)
+            else if(!g.move(output,sentAt,stamp,p.time)){
+                // The network thread may see expiry a fraction of a tick first.
+                val t=System.nanoTime()
+                if((t-lastControl>=LEASE || t-p.time>=CAMERA_TTL || !g.healthy(t)) && pauseForCamera(g,t))return
+                stop(words.feedbackExpired)
+            }else{
+                lastControl=sentAt
+                if(usesMount && mountReady && !follower.waitingForSample &&
+                    sentAt-p.time in 0..110*MS && p.time!=checkpoint?.pose?.time){
+                    val ref=stream.reference
+                    val raw=stream.anglesAt(p.time)?:stream.angles(sentAt)
+                    val frame=stream.last
+                    if(ref!=null && raw!=null && frame!=null)checkpoint=Anchor(p,ref,raw,frame.generation)
+                }
+            }
         }else if(angle!=null){
             val step=if(previewAt==0L).035 else (now-previewAt)*1e-9
-            preview=previewFilter.update(followTarget(angle,gain,false),step,response)
+            preview=previewFilter.update(followTarget(angle,gain,false,response,pitchPlus),step,response,stream.last?.time)
             previewAt=now
         }else if(previewAt!=0L)resetPreview()
+    }
+    private fun pauseForCamera(g:Gimbal?,now:Long):Boolean{
+        val a=checkpoint?:return false
+        val gap=now-lastControl
+        if(gap !in 0 until LEASE){
+            val pose=g?.pose?:return false
+            val h=stream.last?:return false
+            if(!canVerifyLateTick(gap,now-h.time,now-pose.time,g.healthy(now)) ||
+                pose.time<=a.pose.time || pose.feedbackEpoch!=a.pose.feedbackEpoch)return false
+        }
+        if(!active || !usesMount || homing || !chest.aligned || chest.waiting ||
+            !stream.fresh(now) || !stream.verified || stream.reference!==a.ref ||
+            now-a.pose.time !in 0..620*MS ||
+            !a.pose.inChestRange() || g==null || g.feedbackIssue!=null ||
+            g.faultAt>=a.pose.time || !canContinue())return false
+        g.stop()
+        follower.stop(linkNotice)
+        recovery=FollowRecovery(now,cameraEpoch,a.generation,a.ref,a.pose,a.head)
+        if(background && refreshNotice?.invoke()!=true){stop(words.stopNotificationMissing);return true}
+        reconnectCount++
+        checkpoint=null;resetPreview()
+        android.util.Log.i("VelaSetup",if(gap>=LEASE)"Control tick delayed: neutral" else "Camera interrupted: neutral")
+        wake()
+        return true
+    }
+    private fun canContinue()=(!background && visible) || (background && serviceReady)
+    private fun resumeWhenVerified(window:FollowRecovery){
+        val link=camera
+        val p=link?.pose
+        val current=System.nanoTime()
+        val old=origin
+        if(!canContinue() || old==null || !stream.calibrated || setup.needsCheck || setupBusy){
+            stop(words.conditionsChanged);return
+        }
+        val verdict=window.poll(current,cameraEpoch,stream.reference,stream.last,stream.angles(current),
+            link,p,link?.healthy(current)==true,link?.feedbackIssue!=null || (link!=null && link.faultAt>=lastControl))
+        when(verdict){
+            FollowRecovery.Decision.WAIT->return
+            FollowRecovery.Decision.ALIGN->{stop(words.mountLost);return}
+            FollowRecovery.Decision.STOP->{stop(link?.feedbackIssue?:words.feedbackExpired);return}
+            FollowRecovery.Decision.RESUME->Unit
+        }
+        if(link==null || p==null || !stream.fresh(current) || !chest.resume(stream.reference,p,current)){
+            stop(words.mountLost);return
+        }
+        // Transfer the old composition to the current continuous turn
+        // index. No native recenter is sent and no head reference changes.
+        val base=p.copy(yaw=p.yaw-wrap(p.yaw-old.yaw),pitch=old.pitch)
+        if(background && refreshNotice?.invoke()!=true){stop(words.stopNotificationMissing);return}
+        val at=System.nanoTime()
+        if(!stream.fresh(at) || !p.valid(at) || at-current !in 0 until LEASE || !link.arm(at,true) ||
+            !follower.arm(p,at,false,response,base,pitchPlus,resume=true)){
+            stop(words.feedbackExpired);return
+        }
+        recovery=null;origin=base;lastControl=at
+        if(background && refreshNotice?.invoke()!=true){stop(words.stopNotificationMissing);return}
+        recoveredCamera++
+        alert="";resetPreview()
+        android.util.Log.i("VelaSetup","Camera recovered: center verified")
     }
     private val ticker=object:Runnable{
         private var yieldedToInput = false
@@ -243,7 +539,7 @@ internal class Session(val app:Application){
             // While disarmed, let already queued Binder samples run once before
             // declaring a gap. The reader still checks their original timestamps,
             // and the full start window still applies. Never defer an active stop.
-            if (!active && !yieldedToInput && stream.last != null && !stream.fresh(now)) {
+            if (!active && !reconnecting && !yieldedToInput && stream.last != null && !stream.fresh(now)) {
                 yieldedToInput = true
                 queued = true
                 control.post(this)
@@ -268,7 +564,8 @@ internal class Session(val app:Application){
     }
     private fun openInput(useQuiet:Boolean):Boolean{
         dropInput()
-        stream=X3Stream()
+        readerAttempts=0
+        stream=X3Stream(X3Axes.decode(prefs.getString("velaAxes1",null)))
         alert=""
         readerMessage=words.checkingInput
         openedAt=System.nanoTime()
@@ -299,13 +596,20 @@ internal class Session(val app:Application){
             return
         }
         playQuiet(endpoint)
-        ui.postDelayed({
-            if(priming===candidate && candidate===reader && phase==X3Run.Phase.PRIME){
+        val started=System.nanoTime()
+        val check=object:Runnable {
+            override fun run(){
+                if(priming!==candidate || candidate!==reader || phase!=X3Run.Phase.PRIME)return
+                if(tone?.running!=true && System.nanoTime()-started<1600*MS){
+                    ui.postDelayed(this,100)
+                    return
+                }
                 priming=null
                 if(X3Route.current(app)?.id!=endpoint){dropInput();alert=words.outputChanged}
                 else try{candidate.start()}catch(_:Exception){dropInput();alert=words.subscribeFailure}
             }
-        },1600L)
+        }
+        ui.postDelayed(check,480L)
     }
     fun quiet(enable:Boolean){
         if(busy || stream.testing || reader==null)return
@@ -327,11 +631,14 @@ internal class Session(val app:Application){
     }
     private fun dropInput(){
         priming=null
+        earRetry.clear();readerPending=null
         if(busy)stop(words.inputDisconnected)
         tone?.close();tone=null
         if(stream.valid>0 && reader!=null)lastInput=stream.summary(System.nanoTime()).substringBeforeLast("\n")
         reader?.close();reader=null
         stream.cut()
+        needsPairZero=false
+        chest.reset()
         resetPreview()
         readerMessage=words.inputIdle
     }
@@ -344,23 +651,48 @@ internal class Session(val app:Application){
         }
         alert=""
     }
-    fun beginCheck():X3Check?{
+    fun beginCheck(easy:EasyAngles?=null):X3Check?{
         if(!canCheck || !visible)return null
         alert=""
-        return stream.beginCheck(System.nanoTime())
+        return stream.beginCheck(System.nanoTime(),easy)
     }
     fun finishCheck(check:X3Check):X3Check.Result{
         val result=stream.finish(check,System.nanoTime())
+        result.axes?.let{
+            if(cameraReady)needsPairZero=false
+            prefs.edit().putString("velaAxes1",it.encode())
+                .putString("velaAccuracy",result.details).apply()
+        }
         resetPreview()
         alert=if(result.ok)"" else words.calibrationFailed
         return result
     }
+    fun centerHead(now:Long):HeadWindow.Center{
+        val result=stream.centerInstant(now)
+        if(result==HeadWindow.Center.READY){
+            if(cameraReady)needsPairZero=false
+            chest.reset()
+            matchChest(camera?.pose,System.nanoTime())
+            resetPreview()
+        }
+        return result
+    }
     fun center(){
-        if(busy || setupBusy || stream.testing)return
-        val result=stream.center(System.nanoTime())
-        alert=when(result){
-            HeadWindow.Center.NO_INPUT->words.waitingValid
-            else->""
+        if(pendingStart || reconnecting || setupBusy || stream.testing || homing || !visible)return
+        val now=System.nanoTime()
+        checkpoint=null
+        val result=if(live)centerHead(now) else HeadWindow.Center.NO_INPUT
+        if(active && result!=HeadWindow.Center.READY){stop(words.waitingValid);return}
+        if(cameraReady){
+            if(camera?.recenter(now)==true){
+                home=HomeWindow(now);resetPreview();wake();return
+            }
+        }
+        if(active){stop(words.feedbackLost);return}
+        alert=when{
+            result==HeadWindow.Center.NO_INPUT->words.waitingValid
+            hasCamera->if(words.english)"Head centered. Camera is not ready." else "头姿已归零，相机尚未就绪"
+            else->if(words.english)"Head centered" else "头姿已归零"
         }
         resetPreview()
         wake()
@@ -377,46 +709,65 @@ internal class Session(val app:Application){
         return true
     }
 
-    fun configure(g:Double,r:Response,horizontal:Boolean,vertical:Boolean,bg:Boolean) {
+    fun configure(g:Double,r:Response,horizontal:Boolean,vertical:Boolean,bg:Boolean,boost:Boolean=pitchPlus) {
         if(busy || !g.isFinite())return
+        if(response!=r)chest.reset()
+        pitchPlus=boost
         gain=g.coerceIn(.3,1.2);response=r;reverseYaw=horizontal;reversePitch=vertical;background=bg
-        prefs.edit().putFloat("x3Gain",gain.toFloat()).putBoolean("x3ReverseYaw",reverseYaw)
-            .putBoolean("x3ReversePitch",reversePitch).putString("response",r.name)
-            .putBoolean("background",bg).apply()
+        prefs.edit().putFloat(if(r==Response.CHEST)"velaChestGain" else "velaGain",gain.toFloat()).putBoolean("x3ReverseYaw",reverseYaw)
+            .putBoolean("x3ReversePitch",reversePitch).putString("velaProfile",r.name)
+            .putBoolean("background",bg).putBoolean("velaPitchPlus",pitchPlus).apply()
         alert=""
         resetPreview()
         wake()
     }
 
     fun connect(d:DeviceChoice,factory:CameraFactory=::cameraOnWifi){
-        if(!visible || busy || stream.testing || setupBusy)return
+        if(!visible || busy || homing || stream.testing || phase==X3Run.Phase.ENDING || setup.needsCheck)return
         disconnect()
+        lastDevice=d.key
         val epoch=++cameraEpoch
         alert=""
         val current=CameraReport().also{report=it}
         pocket=PocketLink(app,{msg->if(epoch==cameraEpoch){cameraMessage=msg;current.stage(msg)}},
             {link->if(epoch==cameraEpoch){current.observe(link.stats);camera=link}else link.close()},
             {message->if(epoch==cameraEpoch){
-                if(busy)stop(message)
+                if(busy || homing)stop(message) else alert=""
                 current.finish(message)
-                camera=null;pocket=null;cameraMessage=message
-            }},factory).also{it.start(d.device)}
+                invalidatePair();camera=null;pocket=null;cameraMessage=message
+            }},factory,{prior->
+                if(epoch==cameraEpoch)interrupted(prior)
+            }).also{it.start(d.device)}
+        wake()
+    }
+    private fun interrupted(prior:Gimbal){
+        if(camera!==prior)return
+        if(!reconnecting && !pauseForCamera(prior,System.nanoTime())){
+            if(busy || homing)stop(words.feedbackLost)
+            invalidatePair()
+        }
+        camera=null
         wake()
     }
     fun disconnect(){
-        if(busy)stop(words.pocketLost)
+        cancelJoin()
+        lastDevice=null
+        if(busy || homing)stop(words.pocketLost)
         cameraEpoch++
         report?.finish(words.cameraLost)
         if(pocket!=null)pocket?.close() else camera?.close()
         pocket=null;camera=null
+        invalidatePair()
         cameraMessage=words.cameraIdle
     }
-    fun begin(){
+    private var keepStartFraming=false
+    fun begin(keepFraming:Boolean=false){
         if(busy)return
         if(!canStart){alert=words.recheckBeforeStart;return}
         if(background && !app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()){
             alert=words.notificationsRequired;return
         }
+        keepStartFraming=keepFraming
         starting=StartWindow(System.nanoTime(),background)
         if(background){
             serviceReady=false
@@ -431,22 +782,52 @@ internal class Session(val app:Application){
         val link=camera
         val p=link?.pose
         val t=System.nanoTime()
+        // A stop leaves the joint wherever it was. For a normal chest
+        // restart, that off-center joint must not become straight ahead.
+        val base=p?.let{if(usesMount && !keepStartFraming)it.forward() else it}
         if(!canStart || !app.getSystemService(PowerManager::class.java).isInteractive ||
             (background && !serviceReady) || link==null || p==null || !p.valid(t) ||
-            !stream.ready(t) || stream.center(t)!=HeadWindow.Center.READY ||
-            !link.arm(t) || !follower.arm(p,t,false,response)){
+            !stream.fresh(t) || current==null ||
+            base==null || !link.arm(t,usesMount) || !follower.arm(p,t,false,response,base,pitchPlus)){
             stop(words.conditionsChanged);return
         }
         resetPreview()
-        origin=p
-        stats=TrackingStats(t,response,gain)
+        origin=base
+        checkpoint=null;reconnectCount=0;recoveredCamera=0;lastControl=t
+        stats=TrackingStats(t,response,gain,pitchPlus)
         report?.stage(words.trackingStarted)
         alert=""
     }
     fun stop(why:String=words.stoppedAtPosition){
+        if(reconnecting){
+            recovery=null
+            invalidatePair()
+            if((why==words.stoppedAtPosition || why==words.notificationStop) &&
+                (!cameraReady || pocket?.reconnecting==true)){
+                cameraEpoch++;pocket?.close();pocket=null
+                camera?.close();camera=null;cameraMessage=words.cameraIdle
+            }
+        }
+        checkpoint=null;lastControl=0L
+        home=null
         stream.cancelCenter()
         starting=null
         if(origin!=null){
+            val stopCode=when(why){
+                words.panUnexpected->"pan"
+                words.tiltUnexpected->"tilt"
+                words.motionLost,words.motionInterrupted->"motion"
+                words.feedbackLost,words.feedbackExpired->"feedback"
+                words.outsideLimits->"jointRange"
+                words.outsideRange->"headRange"
+                words.angleJump->"jump"
+                words.blocked->"warning"
+                words.mountLost->"mount"
+                words.controlStalled->"loop"
+                words.stoppedAtPosition,words.notificationStop->"manual"
+                else->"other"
+            }
+            android.util.Log.i("VelaSetup","Stop: "+stopCode)
             stats?.end(System.nanoTime(),why)
             report?.stage(words.trackingStopped)
         }
@@ -456,12 +837,29 @@ internal class Session(val app:Application){
         alert=why
         resetPreview()
         if(background || serviceReady)app.stopService(Intent(app,FollowService::class.java))
-        if(!visible)ui.postDelayed(idleRelease,3000)
+        if(!visible){
+            ui.removeCallbacks(idleRelease)
+            val manual=why==words.stoppedAtPosition || why==words.notificationStop
+            ui.postDelayed(idleRelease,if(!manual && setup.managed)30_000 else 3000)
+        }
         wake()
     }
     val hasSummary get()=stats!=null || report!=null || stream.valid>0 || lastInput.isNotEmpty()
     fun summary():String=buildString {
         val now=System.nanoTime()
+        if(earMs>=0 || cameraMs>=0 || bothMs>=0){
+            fun seconds(value:Long)=if(value<0)"—" else java.lang.String.format(java.util.Locale.ROOT,"%.1f s",value/1000.0)
+            appendLine(if(words.english)"Elapsed from setup" else "从开始准备算起")
+            appendLine("X3  ${seconds(earMs)}    Pocket 3  ${seconds(cameraMs)}")
+            appendLine((if(words.english)"Ready  " else "可开始跟随  ")+seconds(bothMs))
+            appendLine()
+        }
+        if(reconnectCount>0 || readerAttempts>0){
+            appendLine(if(words.english)"Automatic recovery" else "自动恢复")
+            appendLine(if(words.english)"Camera resumes $recoveredCamera / $reconnectCount   ·   X3 retries $readerAttempts"
+                else "相机续跟 $recoveredCamera / $reconnectCount 次   ·   X3 重试 $readerAttempts 次")
+            appendLine()
+        }
         stats?.let { appendLine(words.lastTracking);appendLine(it.summary(now));appendLine() }
         val readings=if(reader!=null && stream.valid>0)stream.summary(now) else lastInput
         if(readings.isNotEmpty()){
@@ -497,16 +895,25 @@ internal class Session(val app:Application){
             setup.needsCheck && method=="status"->"verify"
             !visible->"hidden"
             !canRead()->"permission"
-            hasInput || hasCamera->"inuse"
+            hasInput || homing || (hasCamera && !cameraReady)->"inuse"
             else->"ready"
         }
         if(method.startsWith("start") || method=="recover"){
             val recovery=method=="recover"
             if(setupCall(if(recovery)"check" else "status")!="ready")return "busy"
             val minutes=if(recovery)10 else method.drop(5).toIntOrNull()?:return "unknown"
+            if(minutes==0 && userStart?.let{now-it in 0..20_000}!=true)return "busy"
+            val tapped=userStart
+            userStart=null
             if(!setup.start(now,minutes))return "busy"
             if(!savePending(true)){setup.finish(false);return "unavailable"}
-            if(recovery)setup.end(now,words.restoringSettings)
+            if(recovery){
+                cancelJoin()
+                setup.end(now,words.restoringSettings)
+            }else{
+                startTime=if(minutes==0)tapped?:now else now;earMs=-1L;cameraMs=-1L;bothMs=-1L
+                join.bind(now,setup.until)
+            }
             alert=""
             wake()
             return if(recovery)"ending" else "prepare"
@@ -568,20 +975,48 @@ class FollowService:Service(){
     private val session get()=Session.get(this)
     private val handler=Handler(Looper.getMainLooper())
     private val channel="gimbal_follow"
+    private var cpu:PowerManager.WakeLock?=null
     private val notificationId=11
+    private var refreshAt=0L
+    private var shownTitle=""
+    private fun notice(title:String):Notification{
+        val open=PendingIntent.getActivity(this,11,Intent(this,MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE)
+        val stop=PendingIntent.getService(this,12,Intent(this,FollowService::class.java).setAction("stop"),PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this,channel).setOngoing(true).setOnlyAlertOnce(true)
+            .apply {
+                if(Build.VERSION.SDK_INT>=31)setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            }
+            .setContentTitle(title).setContentText(if(session.reconnecting)session.guide else words.notificationBody)
+            .setContentIntent(open).setDeleteIntent(stop).setSmallIcon(R.drawable.ic_notify)
+            .addAction(Notification.Action.Builder(null,words.stopTracking,stop).build()).build()
+    }
+    private fun refreshIfVisible():Boolean=runCatching {
+        val nm=getSystemService(NotificationManager::class.java)
+        if(!nm.areNotificationsEnabled() || (nm.getNotificationChannel(channel)?.importance?:0)<=0 ||
+            nm.activeNotifications.none{it.id==notificationId})return@runCatching false
+        val title=session.followNotice
+        if(title!=shownTitle){
+            nm.notify(notificationId,notice(title))
+            shownTitle=title
+        }
+        true
+    }.getOrDefault(false)
     // A foreground service can outlive a user-dismissed or blocked notification.
     // A background run requires that its stop control remain available.
     private val stopControl=object:Runnable{
         override fun run(){
             if(!session.serviceReady || !session.busy || !session.background)return
-            val available=runCatching {
-                val manager=getSystemService(NotificationManager::class.java)
-                manager.areNotificationsEnabled() &&
-                    (manager.getNotificationChannel(channel)?.importance ?: 0)>0 &&
-                    manager.activeNotifications.any{it.id==notificationId}
-            }.getOrDefault(false)
-            if(!available)session.stop(words.stopNotificationMissing)
-            else handler.postDelayed(this,1500L)
+            if(!refreshIfVisible())session.stop(words.stopNotificationMissing)
+            else {
+                // Renew a bounded wake lock only while the stop control survives.
+                val now=SystemClock.elapsedRealtime()
+                if(now>=refreshAt){
+                    cpu?.acquire(90_000L)
+                    refreshAt=now+45_000L
+                }
+                handler.postDelayed(this,1500L)
+            }
         }
     }
     override fun onBind(i:Intent?)=null
@@ -594,17 +1029,14 @@ class FollowService:Service(){
             val nm=getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(channel,words.notificationChannel,NotificationManager.IMPORTANCE_LOW))
             check(nm.areNotificationsEnabled() && nm.getNotificationChannel(channel).importance>0)
-            val open=PendingIntent.getActivity(this,11,Intent(this,MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE)
-            val stop=PendingIntent.getService(this,12,Intent(this,FollowService::class.java).setAction("stop"),PendingIntent.FLAG_IMMUTABLE)
-            val n=Notification.Builder(this,channel).setOngoing(true)
-                .apply {
-                    if(Build.VERSION.SDK_INT>=31)setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-                }
-                .setContentTitle(words.notificationTitle).setContentText(words.notificationBody)
-                .setContentIntent(open).setDeleteIntent(stop).setSmallIcon(R.drawable.ic_notify)
-                .addAction(Notification.Action.Builder(null,words.stopTracking,stop).build()).build()
+            shownTitle=session.followNotice
+            val n=notice(shownTitle)
             startForeground(notificationId,n,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            if(cpu==null)cpu=getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Vela:Tracking")
+                .apply{setReferenceCounted(false);acquire(90_000L)}
+            refreshAt=SystemClock.elapsedRealtime()+45_000L
+            session.refreshNotice=::refreshIfVisible
             session.serviceReady=true
             handler.removeCallbacks(stopControl)
             handler.postDelayed(stopControl,1500L)
@@ -616,6 +1048,8 @@ class FollowService:Service(){
     override fun onTaskRemoved(rootIntent: Intent?) {session.stop(words.appClosed);session.release();stopSelf()}
     override fun onDestroy(){
         handler.removeCallbacks(stopControl)
+        cpu?.let{if(it.isHeld)it.release()};cpu=null
+        session.refreshNotice=null
         session.serviceReady=false
         if (session.background && session.busy)session.stop(words.serviceEnded)
         stopForeground(STOP_FOREGROUND_REMOVE)

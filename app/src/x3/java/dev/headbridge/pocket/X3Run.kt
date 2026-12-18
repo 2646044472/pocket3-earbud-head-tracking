@@ -21,10 +21,10 @@ internal class X3Run(wasPending:Boolean=false) {
     private var restoreAt=0L
     private var extraProof=false
     fun start(now:Long,minutes:Int):Boolean {
-        if(managed || minutes !in listOf(10,20,60))return false
+        if(managed || minutes !in listOf(0,10,20,60))return false
         pendingBefore=needsCheck
         extraProof=false
-        until=now+minutes*60_000L
+        until=if(minutes==0)Long.MAX_VALUE else now+minutes*60_000L
         phase=Phase.PREPARE
         lastPing=now
         note=words.checkingX3
@@ -68,7 +68,8 @@ internal class X3Run(wasPending:Boolean=false) {
         lastPing=0
         pendingBefore=!clean
     }
-    fun remaining(now:Long)=((until-now).coerceAtLeast(0)+999)/1000
+    val manual get()=until==Long.MAX_VALUE
+    fun remaining(now:Long)=if(manual)Long.MAX_VALUE else ((until-now).coerceAtLeast(0)+999)/1000
     fun poll(now:Long) {
         if(!managed)return
         if(phase==Phase.ENDING){
@@ -76,6 +77,47 @@ internal class X3Run(wasPending:Boolean=false) {
         }else if(now>=until || now-lastPing>(if(waiting)90000L else 13000L) || now<lastPing){
             end(now,if(now>=until)words.setupExpired else words.helperLost)
         }
+    }
+}
+
+/** A positive status shortens settling. When the reply is absent we can
+ * rebase on steady camera telemetry, never on a timer alone. */
+internal class HomeWindow(private val pressed:Long) {
+    enum class State { WAIT, READY, REBASE, PREVIEW, FAILED }
+    private var anchor:CameraPose?=null
+    private var latest=0L
+    private var count=0
+    private var confirmed=false
+    fun poll(now:Long,ack:Long,pose:CameraPose?,healthy:Boolean,sent:Long=0L):State {
+        val dt=now-pressed
+        if(ack<0 || dt !in 0..4200*MS || pose?.jam==true)return State.FAILED
+        val accepted=ack>pressed && ack<=now
+        if(confirmed!=accepted || !healthy || pose==null || !pose.valid(now)){
+            anchor=null;count=0
+            confirmed=accepted
+        }
+        if(!healthy || pose==null || !pose.valid(now) || pose.time<=latest ||
+            pose.time<pressed+300*MS || (accepted && pose.time<=ack))return State.WAIT
+        val gap=pose.time-latest
+        latest=pose.time
+        val prev=anchor
+        if(prev==null || gap>230*MS || kotlin.math.abs(pose.yaw-prev.yaw)>1.25 ||
+            kotlin.math.abs(wrap(pose.pitch-prev.pitch))>1.25){
+            anchor=pose;count=1
+            return State.WAIT
+        }
+        count++
+        if(count<3 || pose.time-prev.time<165*MS)return State.WAIT
+        if(accepted)return State.READY
+        // A valid send plus 5 independent reports over at least 360 ms
+        // establishes a new reference, not proof of mechanical zero.
+        if(sent>=pressed && sent>0 && sent-pressed<=250*MS && prev.time>=sent){
+            // A late settling sequence must still get its fifth report.
+            // Do not fall through to PREVIEW while the send is valid.
+            return if(pose.time-sent>=850*MS && pose.time-prev.time>=360*MS && count>=5)
+                State.REBASE else State.WAIT
+        }
+        return if(dt>=2100*MS && count>=4)State.PREVIEW else State.WAIT
     }
 }
 
@@ -113,5 +155,44 @@ internal class StartWindow(private val pressed:Long, private val needsService:Bo
         if(now-candidate<24*MS || head<=sample)return Result.WAIT
         finished=true
         return Result.READY
+    }
+}
+
+// A local tap opens a short rendezvous with the helper. A provider event
+// alone cannot request a camera. One scan per phase, one actual connection.
+internal class ParallelJoin {
+    private var requestedAt:Long?=null
+    private var session:Long?=null
+    private var early=false
+    private var late=false
+    fun request(now:Long){
+        cancel()
+        requestedAt=now
+    }
+    fun cancel(){
+        requestedAt=null;session=null;early=false;late=false
+    }
+    fun bind(now:Long,until:Long){
+        val start=requestedAt
+        cancel()
+        if(start!=null && now-start in 0..20_000 && until>now)session=until
+    }
+    fun valid(run:X3Run,now:Long)=session==run.until && now<run.until &&
+        (run.waiting || run.phase==X3Run.Phase.ACTIVE)
+    fun scan(run:X3Run,now:Long):Boolean{
+        if(!valid(run,now))return false
+        if(run.waiting){
+            if(early)return false
+            early=true
+        }else{
+            if(late)return false
+            late=true
+        }
+        return true
+    }
+    fun claim(run:X3Run,now:Long,remembered:Boolean):Boolean{
+        if(!remembered || !valid(run,now) || (!early && !late))return false
+        cancel()
+        return true
     }
 }

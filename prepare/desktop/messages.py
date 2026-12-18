@@ -13,6 +13,11 @@ def ui(english: str, chinese: str) -> str:
 
 
 STEPS = {
+    "REUSE_INPUT": ui("Reusing X3 motion input. Call audio stays connected.", "复用现有 X3 运动通道，无需切换通话"),
+    "READ_RETRY": ui("Retrying the settings read…", "耳机设置暂时读不到，正在重试"),
+
+    "SENSOR_DELAY": ui("Waiting for the X3 sensor after reconnect…", "重连后暂时未读到头姿传感器，正在复查"),
+    "SENSOR_FOUND": ui("The X3 tracker appeared after a delay.", "复查时已识别到唯一的 X3 头姿传感器"),
     "READ": ui(
         "Checking fit, connections and earbud settings…", "正在核对佩戴、连接和耳机偏好"
     ),
@@ -60,12 +65,12 @@ STEPS = {
         "请轻轻转头，等待真实的耳机角度",
     ),
     "PROVE": ui(
-        "Call audio is back and phone spatial audio is off. Turn your head gently again.",
-        "通话已接回，手机空间处理已关。请再轻轻转头",
+        "Checking a second batch of fresh motion samples.",
+        "正在复核第二批头姿数据",
     ),
     "READY": ui(
-        "Live motion confirmed. You can unplug USB. Calibrate in SuiWang, then connect Pocket 3.",
-        "角度已持续更新。现在可以拔线，按手机提示校准，再连接 Pocket 3",
+        "Live motion confirmed. You can unplug USB and use your saved calibration.",
+        "角度已持续更新。现在可以拔线，沿用已保存的精校",
     ),
     "RECOVER": ui(
         "Checking the X3 and restoring the fixed test settings…",
@@ -81,8 +86,8 @@ STEPS = {
     ),
     "DSP_BACK": ui("Restoring head tracking on the earbuds…", "恢复耳机自带的头部跟踪"),
     "RESTORED": ui(
-        "Verified earbud settings, call audio, phone spatial processing and LHDC.",
-        "已核对耳机设置、通话、手机空间处理和 LHDC",
+        "Session closed and cleanup confirmed.",
+        "会话已结束，已核对恢复结果",
     ),
     "UNCHANGED": ui(
         "Earbud effects and sound quality were unchanged.",
@@ -112,13 +117,14 @@ STEPS = {
         "请在欢律核对 Hi-Res 关闭、空间音频为头部跟踪",
     ),
     "PENDING PROFILES": ui(
-        "Check that calls are connected, phone spatial audio is off and LHDC is unchanged.",
-        "请核对通话已连接、手机空间音频关闭、LHDC 仍为原配置",
+        "Check that call audio is connected and phone spatial audio is off.",
+        "请核对通话已连接、手机全局空间音频关闭",
     ),
 }
 PROBLEMS = {
+    "IO": ui("Could not complete setup. Check motion access and retry.", "准备过程被中断，请核对头姿权限后重试"),
     "COMMAND": ui(
-        "Unknown request. Use SuiWang Setup.", "未识别本次请求，请使用随望准备工具"
+        "Unknown request. Use Vela Setup.", "未识别本次请求，请使用 Vela 准备工具"
     ),
     "PHONE_MODEL": ui(
         "Setup requires a Xiaomi 15 Pro on Android API 37. No settings were changed.",
@@ -147,13 +153,13 @@ PROBLEMS = {
         "当前偏好与测试起点不同。确认要回到固定起点后，选「核对与恢复」",
     ),
     "LHDC": ui(
-        "Select LHDC v5 in Bluetooth settings and check for 48 kHz, 24-bit stereo.",
-        "请在蓝牙设置选择 LHDC v5，核对 48 kHz、24 位、双声道",
+        "An older helper required LHDC. Update the USB helper and retry.",
+        "旧版工具要求 LHDC，请使用新版准备工具",
     ),
     "GAME": ui("Turn off game mode on the earbuds first.", "请先关闭耳机游戏模式"),
     "HID": ui(
-        "Earbud input is unavailable. Connect only to the phone, close HeyMelody and try again.",
-        "耳机输入通道还没有连好。保持单连，退出欢律再试",
+        "Motion input unavailable. Reconnect X3 to the phone and retry.",
+        "耳机运动通道还没接通，请重新连接 X3 后重试",
     ),
     "LIST": ui(
         "Expected one X3 head tracker. Check the Bluetooth media output.",
@@ -168,8 +174,8 @@ PROBLEMS = {
         "未确认手机对 X3 的头追和相对环境模式已配置",
     ),
     "SPATIAL": ui(
-        "Turn off global spatial audio on the phone. Leave head tracking on in the earbuds.",
-        "请先关闭手机全局空间音频，耳机保留头部跟踪",
+        "Turn off global spatial audio on the phone to reconnect motion input.",
+        "请先关闭手机全局空间音频，再接入运动通道",
     ),
     "RECONNECT": ui(
         "Earbud reconnection timed out. Check the current Bluetooth output.",
@@ -180,8 +186,8 @@ PROBLEMS = {
         "检测到其他偏好或当前状态变化，没有继续覆盖设置",
     ),
     "EFFECT": ui(
-        "The earbud sound mode did not change as expected. Close HeyMelody and check again.",
-        "耳机音效未按预期切换，请退出欢律后核对",
+        "The earbud sound mode did not change as expected. Check the earbud settings.",
+        "耳机音效未按预期切换，请核对耳机设置",
     ),
     "SETTINGS": ui(
         "The earbuds returned incomplete settings. Setup did not start.",
@@ -192,8 +198,8 @@ PROBLEMS = {
         "设备或系统状态发生变化，流程已停下",
     ),
     "EARBUSY": ui(
-        "The earbud control channel is busy. Close HeyMelody and the Bluetooth details screen.",
-        "耳机管理通道暂时不可用，请退出欢律和蓝牙详情页",
+        "Could not read earbud settings. Close the Bluetooth details page and retry. Normal setup skips this check.",
+        "暂时读不到耳机设置，退出蓝牙详情页后重试。日常准备会跳过此项",
     ),
     "MODEL": ui(
         "The reported earbud model did not match. Setup stopped.",
@@ -204,7 +210,7 @@ PROBLEMS = {
         "通话能力协商未完成，未尝试更换身份或更改配对",
     ),
     "HIDDEN": ui(
-        "Cannot subscribe to X3 motion. Keep SuiWang visible and check Nearby devices access.",
+        "Cannot subscribe to X3 motion. Keep Vela visible and check Nearby devices access.",
         "应用没有订阅到 X3 头姿。保持前台并检查附近设备权限",
     ),
     "FRAMES": ui(
@@ -237,8 +243,8 @@ PROBLEMS = {
         "旧版测试计时仍在运行，请等它结束",
     ),
     "APP": ui(
-        "Unlock the phone, open the latest SuiWang, allow Nearby devices and end any preview.",
-        "请解锁，保持新版随望在前台，允许附近设备，并结束已有预览",
+        "Unlock the phone, open the latest Vela, allow Nearby devices and end any preview.",
+        "请解锁，保持新版Vela在前台，允许附近设备，并结束已有预览",
     ),
     "INTERRUPTED": ui(
         "Setup was interrupted. Check the session status first.",
@@ -264,7 +270,7 @@ def decode(record):
             f"{key} {yes if v == '1' else no}"
             for (key, yes, no), v in zip(
                 (
-                    ("LHDC", ui("ready", "符合"), ui("check", "待核对")),
+                    ("LHDC 48/24", ui("active", "已用"), ui("other or unknown (optional)", "其他或未知（可选）")),
                     (ui("Spatial audio", "空间音频"), ui("on", "开"), ui("off", "关")),
                     (
                         ui("Calls", "通话"),

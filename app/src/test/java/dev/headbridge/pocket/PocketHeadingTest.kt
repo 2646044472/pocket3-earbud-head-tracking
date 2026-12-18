@@ -1,0 +1,266 @@
+package dev.headbridge.pocket
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class PocketHeadingTest {
+    private fun packet(yaw:Double,joint:Double,tilt:Double=.0,sign:Int=1):ByteArray{
+        val b=ByteBuffer.allocate(49).order(ByteOrder.LITTLE_ENDIAN)
+        b.put(6,128.toByte())
+        b.putShort(4,(joint*10).roundToInt().toShort())
+        val y=Math.toRadians(yaw)*.5
+        val u=Math.toRadians(tilt)*.5
+        val q=Rotation(cos(y),.0,.0,sin(y))*Rotation(cos(u),.0,sin(u),.0)*Rotation(.0,1.0,.0,.0)
+        for((j,v) in listOf(q.w,q.x,q.y,q.z).withIndex())b.putFloat(24+4*j,(sign*v).toFloat())
+        return b.array()
+    }
+    @Test fun jointPanDoesNotChangeHandleHeading(){
+        val telemetry=Telemetry()
+        var count=0L
+        for(center in listOf(165.0,-170.0,.0,89.0))for(pitch in listOf(-38.0,.0,31.0))
+        for(joint in -45..45 step 3)for(sign in listOf(-1,1)){
+            val pose=telemetry.accept(packet(center+joint,joint.toDouble(),pitch,sign),++count*100*MS)!!
+            assertEquals(.0,wrap(center-pose.handleYaw!!),.001)
+        }
+    }
+    @Test fun independentPocket3TiltSamplesDoNotWrapAtLevel(){
+        // Public measurements, OpenPocketCine #621 comment 6557285559.
+        // The native pitch crosses +/-180. Display tilt remains continuous.
+        val samples=listOf(
+            "17f900006ef9800083f800013fcf1a006b040000070005001d72c63c45d7c93d6fad7ebff9611d3b000000000000000000",
+            "b70600006ef9800081f80001f3ca1a006b0400009cff04006fb1903dd563c9bd301c7e3ffe76e53b000000000000000000",
+            "61f900006ff9800083f800018bd31a006b0400005a000800618fba3dc50dc93deeae7dbfe3f6133c000000000000000000"
+        )
+        val tele=Telemetry()
+        val poses=samples.mapIndexed{i,hex->tele.accept(hex.chunked(2).map{it.toInt(16).toByte()}.toByteArray(),100L*i*MS)!!}
+        assertTrue(tele.qualified)
+        for(p in poses){
+            assertEquals(-.5,p.handleYaw!!,.12)
+            assertEquals(-1.8,p.handleUp!!,.34)
+        }
+        assertEquals(10.0,-poses[1].pitch,.001)
+        assertEquals(-9.0,-poses[2].pitch,.001)
+        assertTrue(poses[1].lens!!.up-poses[2].lens!!.up in 18.4..19.0)
+    }
+    @Test fun sameSocketBreakDoesNotAdoptASideGlanceOnResume(){
+        val tele=Telemetry()
+        val reference=Rotation.IDENTITY
+        val mount=ChestReference()
+        fun input(t:Long,angle:Double)=tele.accept(packet(angle,.0),t*MS)!!
+        val initial=input(100,50.0)
+        mount.update(reference,initial,100*MS)
+        val shortGap=input(449,61.0)
+        mount.update(reference,shortGap,449*MS)
+        assertFalse(mount.failed(449*MS))
+        assertEquals(11.0,mount.delta,.001)
+        // The UI misses the first two packets after a 350 ms break.
+        input(799,89.0)
+        input(899,91.0)
+        val newPose=input(999,93.0)
+        assertTrue(tele.qualified)
+        assertNotEquals(initial.feedbackEpoch,newPose.feedbackEpoch)
+        mount.update(reference,newPose,999*MS)
+        assertTrue(mount.failed(999*MS))
+        assertEquals(11.0,mount.delta,.001)
+        mount.reset()
+        mount.update(reference,newPose,999*MS)
+        assertFalse(mount.failed(999*MS))
+        assertEquals(.0,mount.delta,.001)
+    }
+
+    @Test fun unknownQuaternionCannotBecomeAZero(){
+        for(raw in listOf(ByteArray(49),ByteArray(50),packet(.0,.0,89.0),
+            packet(.0,.0).also{ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putFloat(24,Float.NaN)})){
+            assertNull(PocketHeading.decode(raw))
+        }
+    }
+    @Test fun multipleFullTurnsAndHoldingASideGlance(){
+        val telemetry=Telemetry()
+        val turn=ChestReference()
+        val ref=Rotation.IDENTITY
+        for(i in 0..400){
+            val yaw=11.0*i
+            val neck=when(i){in 0..50->.0;in 51..250->26.0;else->-24.0}
+            val t=i*100*MS
+            val joint=16.0*sin(i*.12)
+            val pose=telemetry.accept(packet(yaw+joint,joint),t)!!
+            turn.update(ref,pose,t)
+            assertTrue(turn.aligned && !turn.waiting)
+            for(offset in listOf(0L,30L,60L,90L)){
+                val raw=Angles(wrap(yaw+offset*.11+neck),8.0)
+                val rel=turn.relative(raw,t+offset*MS,Angles(wrap(yaw+neck),8.0))
+                if(i>0)assertEquals(neck,rel.right,.16)
+                assertEquals(8.0,rel.up,.0)
+            }
+        }
+    }
+
+    @Test fun leaningAndNoddingAreIndependentAndGainAppliesLast(){
+        val telemetry=Telemetry()
+        val anchor=Rotation.IDENTITY
+        val turn=ChestReference()
+        for(i in 0..39){
+            val bodyYaw=i*7.0
+            val lean=-min(26.0,i*2.0)
+            val pan=sin(i*.16)*18
+            val tilt=min(22.0,i*2.0)
+            val bytes=packet(bodyYaw+pan,pan,lean+tilt)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putShort(20,(-10*tilt).roundToInt().toShort())
+            val t=i*100*MS
+            val pose=telemetry.accept(bytes,t)!!
+            assertEquals(lean,pose.handleUp!!,.01)
+            turn.update(anchor,pose,t)
+            val gaze=turn.relative(Angles(wrap(bodyYaw+25.0),lean+12.0),t,null)
+            assertEquals(25.0,gaze.right,.1)
+            assertEquals(12.0,gaze.up,.1)
+            assertEquals(30.0,followTarget(gaze,1.2,false,Response.CHEST).right,.15)
+        }
+    }
+
+    @Test fun keepsTapZeroThroughRecenterAndRejectsUnreliableHeading(){
+        val c=ChestReference()
+        val tap=Rotation.fromAngles(35.0,.0)
+        fun pose(t:Long,y:Double,j:Double=.0)=CameraPose(j,.0,t*MS,lens=Angles(wrap(y+j),.0))
+        c.update(tap,pose(1,147.0,20.0),MS)
+        c.update(tap,pose(100,147.0,9.0),100*MS)
+        c.update(tap,pose(200,147.0,.0),200*MS)
+        assertEquals(19.0,c.relative(Angles(19.0,.0),200*MS,null).right,.001)
+        c.update(tap,pose(300,160.0).copy(lens=null),300*MS)
+        assertTrue(c.waiting)
+        c.update(tap,pose(400,168.0),400*MS)
+        assertFalse(c.waiting)
+        assertEquals(.0,c.relative(Angles(21.0,.0),400*MS,null).right,.001)
+        for(t in 500L..900L step 100)c.update(tap,pose(t,-10.0),t*MS)
+        assertTrue(c.failed(900*MS))
+        c.update(Rotation.IDENTITY,pose(1000,-9.0),1000*MS)
+        assertFalse(c.failed(1000*MS))
+        assertEquals(.0,c.delta,.0)
+    }
+
+    @Test fun lateBluetoothSamplesUseTheCorrespondingMountPose(){
+        // 200 degrees/s, crossing 180 degrees. Pan the lens independently.
+        for(direction in listOf(-1.0,1.0))for(offset in listOf(0,10,40,79,91)){
+            val c=ChestReference()
+            val anchor=Rotation.IDENTITY
+            for(i in 0..64){
+                val stamp=(100L+i*100L)*MS
+                val angle=direction*20.0*i
+                val lean=if(i%2==0)0.0 else -7.0
+                val pan=15.0*sin(i*.5)
+                val tilt=12.0*cos(i*.4)
+                val pose=CameraPose(pan,-tilt,stamp,lens=Angles(wrap(175+angle+pan),lean+tilt))
+                c.update(anchor,pose,stamp)
+                if(i==0)continue
+                val before=if(i%2==0)-7.0 else .0
+                val head=Angles(wrap(angle-direction*.2*offset+19.0),lean+(before-lean)*offset/100+6.0)
+                val look=c.relative(head,stamp-offset*MS,null)
+                assertEquals(19.0,look.right,.00001)
+                assertEquals(6.0,look.up,.00001)
+            }
+        }
+    }
+
+    @Test fun lateSamplesCannotInterpolateThroughLossOrANewManualCenter(){
+        val c=ChestReference()
+        val anchor=Rotation.IDENTITY
+        fun pose(ms:Long,a:Double)=CameraPose(.0,.0,ms*MS,lens=Angles(a,.0))
+        c.update(anchor,pose(0,.0),0)
+        c.update(anchor,pose(100,20.0),100*MS)
+        c.update(anchor,pose(150,30.0).copy(lens=null),150*MS)
+        c.update(anchor,pose(200,40.0),200*MS)
+        assertEquals(.0,c.relative(Angles(40.0,.0),170*MS,null).right,.00001)
+        c.update(anchor,pose(500,48.0),500*MS)
+        assertEquals(.0,c.relative(Angles(48.0,.0),460*MS,null).right,.00001)
+        c.update(anchor,pose(600,60.0),600*MS)
+        c.update(Rotation.fromAngles(3.0,.0),pose(650,70.0),650*MS)
+        assertEquals(2.0,c.relative(Angles(2.0,.0),610*MS,null).right,.00001)
+    }
+
+    @Test fun delayedHeadPacketInterpolationStaysInEpochAcrossHalfTurn(){
+        val h=HeadWindow()
+        h.add(Head(Rotation.fromAngles(179.0,.0),100*MS,1))
+        h.add(Head(Rotation.fromAngles(-179.0,.0),120*MS,1))
+        assertEquals(180.0,abs(h.at(110*MS)!!.angles().right),.0001)
+        h.add(Head(Rotation.fromAngles(5.0,.0),180*MS,2))
+        assertNull(h.at(110*MS))
+        assertNull(h.at(220*MS))
+    }
+
+    @Test fun afterStopOffAxisJointIsNotStraightAhead(){
+        val f=Follower()
+        val cam=CameraPose(380.0,.0,0,lens=Angles(28.0,.0))
+        assertTrue(f.arm(cam,0,false,Response.CHEST,cam.forward()))
+        assertTrue(f.tick(Angles(.0,.0),40*MS,cam,40*MS,1.0).yaw<1024)
+        val far=cam.copy(yaw=478.0)
+        assertFalse(f.arm(far,0,false,Response.CHEST,far.forward()))
+    }
+
+    @Test fun mountMotionCannotHideRealStallOrJam(){
+        // Isolate each axis. The faster pitch controller can now demand
+        // motion one sample earlier than pan on a two-axis stall.
+        for(vertical in listOf(false,true))for(jam in listOf(false,true)){
+            val f=Follower()
+            val p=CameraPose(.0,.0,0,lens=Angles(.0,.0))
+            assertTrue(f.arm(p,0,false,Response.CHEST))
+            for(i in 1..20){
+                val t=i*100*MS
+                val look=if(vertical)Angles(.0,12.0) else Angles(21.0,.0)
+                val turn=if(vertical)Angles(.0,i*2.0) else Angles(i*4.0,.0)
+                val cmd=f.tick(look,t,p.copy(time=t,lens=turn,jam=jam),t,1.0)
+                if(!f.active){
+                    assertEquals(Stick.ZERO,cmd)
+                    assertTrue(i<=17)
+                    break
+                }
+            }
+            assertFalse(f.active)
+            assertEquals(if(jam)words.blocked else if(vertical)words.tiltUnexpected else words.panUnexpected,f.state)
+        }
+    }
+    @Test fun mountTurnAndNativeCatchUpPreserveGlances(){
+        val c=ChestReference()
+        val f=Follower()
+        val ref=Rotation.IDENTITY
+        var p=CameraPose(.0,.0,0,lens=Angles(170.0,.0))
+        f.arm(p,0,false,Response.CHEST)
+        var peak=0
+        for(i in 0..72){
+            val t=i*50*MS
+            val body=min(i*3.0,120.0)
+            val lag=(min(i,6).toDouble()-max(0.0,min(6.0,i-40.0)))*3
+            if(i%2==0)p=CameraPose(-lag,.0,t,lens=Angles(wrap(170+body-lag),.0))
+            c.update(ref,p,t)
+            val look=if(i<49).0 else 20.0
+            val matched=min((i-i%2)*3.0,120.0)+look
+            val a=c.relative(Angles(body+look,.0),t,Angles(matched,.0))
+            val cmd=f.tick(a,t,p,t,1.0)
+            assertTrue("at $i "+f.state,f.active)
+            if(i in 3..48)peak=max(peak,abs(cmd.yaw-1024))
+            if(i==55)assertTrue(cmd.yaw>1024)
+        }
+        assertEquals(0,peak)
+    }
+
+    @Test fun lostBodyFeedbackIsNeutralAndCannotSwitchOrigins(){
+        val t=ChestReference()
+        val f=Follower()
+        val q=Rotation.IDENTITY
+        val p=CameraPose(.0,.0,0,lens=Angles(105.0,1.0))
+        t.update(q,p,0)
+        f.arm(p,0,false,Response.CHEST)
+        for(i in 1..10){
+            val stamp=i*100*MS
+            val missing=p.copy(time=stamp,lens=null)
+            t.update(q,missing,stamp)
+            assertEquals(Stick.ZERO,f.tick(Angles(24.0,8.0),stamp,missing,stamp,1.0,t.waiting))
+            assertTrue(t.waiting)
+        }
+        assertTrue(t.failed(1000*MS))
+        // The next camera sample is not a new manual center.
+        t.update(q,p.copy(time=1100*MS,lens=Angles(119.0,1.0)),1100*MS)
+        assertEquals(14.0,t.delta,.001)
+    }
+}

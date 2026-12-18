@@ -110,7 +110,10 @@ internal class Scope(context:Context):View(context) {
     private var field:Shader?=null
     private fun diff(a:Angles?,b:Angles?)=if(a==null || b==null)a!=b
         else abs(a.right-b.right)>.025 || abs(a.up-b.up)>.025
-    fun show(target:Angles?,feedback:Angles?){
+    private var wide=false
+    private var tall=false
+    fun show(target:Angles?,feedback:Angles?,expanded:Boolean=false,chest:Boolean=false){
+        if(wide!=expanded || tall!=chest){wide=expanded;tall=chest;invalidate()}
         if(!diff(target,goal) && !diff(feedback,actual))return
         goal=target;actual=feedback;invalidate()
     }
@@ -120,10 +123,11 @@ internal class Scope(context:Context):View(context) {
     override fun onDraw(c:Canvas){
         val p=pen
         val cx=width*.5f;val cy=height*.5f
-        val dx=(cx-13*d)/30f; val dy=(cy-10*d)/17f
+        val half=if(tall)20f else 17f
+        val dx=(cx-13*d)/30f; val dy=(cy-10*d)/half
         if(dx<.5f || dy<.5f)return
         val l=cx-30*dx;val r=cx+30*dx
-        val top=cy-17*dy;val bottom=cy+17*dy
+        val top=cy-half*dy;val bottom=cy+half*dy
         p.style=Paint.Style.FILL;p.shader=field;p.color=Color.WHITE
         c.drawRect(0f,0f,width.toFloat(),height.toFloat(),p)
         p.shader=null
@@ -144,7 +148,8 @@ internal class Scope(context:Context):View(context) {
             c.drawLine(x,top,x,top+tick,p)
             c.drawLine(x,bottom,x,bottom-tick,p)
         }
-        for(i in -7..7){
+        val ticks=if(tall)9 else 7
+        for(i in -ticks..ticks){
             val y=cy+i*2*dy
             p.color=if(i%5==0)0xFF81939B.toInt() else 0xFF52616B.toInt()
             val tick=if(i%5==0)4*d else 2*d
@@ -153,15 +158,15 @@ internal class Scope(context:Context):View(context) {
         p.style=Paint.Style.STROKE;p.strokeWidth=1.6f*d
         p.color=0xFF778996.toInt()
         for(a in intArrayOf(-1,1)) for(b in intArrayOf(-1,1)){
-            val x=cx+a*30*dx;val y=cy+b*17*dy
+            val x=cx+a*30*dx;val y=cy+b*half*dy
             c.drawLine(x,y,x-a*10*d,y,p);c.drawLine(x,y,x,y-b*10*d,p)
         }
         p.style=Paint.Style.FILL
         p.color=Ink.dim
-        c.drawText("−20°",cx-20*dx,cy-6*d,p);c.drawText("+20°",cx+20*dx,cy-6*d,p)
+        c.drawText(if(wide)"−40°" else "−20°",cx-20*dx,cy-6*d,p);c.drawText(if(wide)"+40°" else "+20°",cx+20*dx,cy-6*d,p)
         if(height/d>129){
-            c.drawText("+10°",cx+16*d,cy-10*dy+3*d,p)
-            c.drawText("−10°",cx+16*d,cy+10*dy+3*d,p)
+            c.drawText(if(wide)"+20°" else "+10°",cx+16*d,cy-10*dy+3*d,p)
+            c.drawText(if(wide)"−20°" else "−10°",cx+16*d,cy+10*dy+3*d,p)
         }
         p.strokeWidth=1.35f*d;p.color=Ink.mid
         p.style=Paint.Style.STROKE
@@ -169,7 +174,9 @@ internal class Scope(context:Context):View(context) {
         p.style=Paint.Style.FILL
         c.drawCircle(cx,cy,1.6f*d,p)
         goal?.let{
-            val x=cx+it.right.toFloat()*dx;val y=cy-it.up.toFloat()*dy
+            val scale=if(wide).5f else 1f
+            val x=cx+(it.right.toFloat()*scale).coerceIn(-30f,30f)*dx
+            val y=cy-(it.up.toFloat()*scale).coerceIn(-half,half)*dy
             p.color=0x8877EDC1.toInt()
             p.strokeWidth=1.2f*d
             c.drawLine(cx,cy,x,y,p)
@@ -179,7 +186,7 @@ internal class Scope(context:Context):View(context) {
         }
         actual?.let{
             p.color=Ink.orange;p.strokeWidth=1.8f*d;p.style=Paint.Style.STROKE
-            c.drawCircle(cx+it.right.toFloat().coerceIn(-30f,30f)*dx,cy-it.up.toFloat().coerceIn(-17f,17f)*dy,8*d,p)
+            c.drawCircle(cx+(it.right.toFloat()*(if(wide).5f else 1f)).coerceIn(-30f,30f)*dx,cy-(it.up.toFloat()*(if(wide).5f else 1f)).coerceIn(-half,half)*dy,8*d,p)
         }
     }
 }

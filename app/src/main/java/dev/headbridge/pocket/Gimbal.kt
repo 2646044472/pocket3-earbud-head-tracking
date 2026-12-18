@@ -36,6 +36,9 @@ internal class Telemetry {
         private set
     private var previousSize=0
     private var consecutive=0
+    // Count real breaks on the receiver thread. A busy UI may see
+    // only the next healthy packet, even though continuity was lost.
+    private var epoch=0L
     val qualified get()=consecutive>=3 && issue==null
     private fun reject(reason:String):CameraPose? {
         issue=reason
@@ -70,8 +73,42 @@ internal class Telemetry {
             stamp==prev.time -> consecutive
             else -> minOf(3,consecutive+1)
         }
-        return CameraPose(continuous,pitch,stamp,jam).also { latest=it }
+        if(prev==null || stamp-prev.time>=CAMERA_TTL || (prev.jam && !jam))epoch++
+        return CameraPose(continuous,pitch,stamp,jam,PocketHeading.decode(payload),epoch).also { latest=it }
     }
+}
+
+/** Advance one regular heartbeat during a short telemetry gap. A reply
+ * never refreshes a pose or revives an expired control session. */
+internal class FeedbackPulse(registered:Long) {
+    private var due=registered+700*MS
+    private var earlyAfter=registered+260*MS
+    private var aheadFor:Long?=null
+    fun take(now:Long,last:Long?):Boolean {
+        if(now>=due){
+            due=now+1000*MS
+            earlyAfter=maxOf(earlyAfter,now+260*MS)
+            return true
+        }
+        if(last==null || last==aheadFor || now<earlyAfter || now-last !in 205*MS until CAMERA_TTL)return false
+        aheadFor=last
+        earlyAfter=now+1500*MS
+        due=now+1000*MS
+        return true
+    }
+}
+
+/** A packet may arrive between the controller tick and the stick send.
+ * Recheck the newest measured joint at the actual departure time. This
+ * pass can only remove motion. It never substitutes a new command. */
+internal fun Stick.guardChest(p:CameraPose?,now:Long):Stick{
+    if(p==null || !p.valid(now) || p.lens==null || now-p.time>=175*MS)return Stick.ZERO
+    val pan=wrap(p.yaw)
+    val up=-p.pitch
+    if(abs(pan)>CHEST_MAX_PAN || abs(up)>CHEST_MAX_TILT)return Stick.ZERO
+    fun safe(value:Int,pos:Double,limit:Double)=
+        if(abs(pos)>=limit && pos*(value-1024)>0)1024 else value
+    return Stick(safe(pitch,up,Response.CHEST.tiltLimit),safe(yaw,pan,Response.CHEST.panLimit))
 }
 
 /** Owns only the two camera sockets. Production provides Android Network.bindSocket for each
@@ -95,10 +132,26 @@ internal class Gimbal(
     private val lease = CommandLease()
     private val lock = Any()
     private var neutralCount=0
+    private var protectChest=false
+    @Volatile var centerAck=0L
+        private set
+    private var homeAt=0L
+    @Volatile var homeSent=0L
+        private set
+    fun recenter(now:Long):Boolean=synchronized(lock){
+        if(!healthy(now) || homeAt!=0L)return@synchronized false
+        lease.release()
+        homeAt=now
+        centerAck=0L
+        homeSent=0L
+        true
+    }
     private val thread=Thread(::runSession,"Pocket3-link")
     @Volatile var pose: CameraPose? = null
         private set
     @Volatile var ready=false
+        private set
+    @Volatile var faultAt=Long.MIN_VALUE
         private set
     @Volatile var feedbackIssue:String?=null
         private set
@@ -108,7 +161,11 @@ internal class Gimbal(
     private val presence = DumlTransport.hex("170046237c415050000000000002")
     private val heartbeat = byteArrayOf(1,4,5)
 
-    fun start() = thread.start()
+    private var quickJoin=true
+    fun start(quick:Boolean=true) {
+        quickJoin=quick
+        thread.start()
+    }
     fun healthy(now: Long):Boolean {
         val sample=pose ?:return false
         val lastBeat=beat
@@ -117,9 +174,10 @@ internal class Gimbal(
         return ready && qualified && !cancelled.get() && at-lastBeat in 0..2500*MS && sample.valid(at)
     }
 
-    fun arm(now: Long) = synchronized(lock) {
+    fun arm(now: Long,chest:Boolean=false) = synchronized(lock) {
         if (!healthy(now)) return@synchronized false
         neutralCount=0
+        protectChest=chest
         everArmed.set(true)
         lease.arm(now)
         true
@@ -129,7 +187,7 @@ internal class Gimbal(
             stop(); false
         } else true
     }
-    fun stop() = synchronized(lock) { lease.release(); if(everArmed.get())neutralCount=3 }
+    fun stop() = synchronized(lock) { homeAt=0L;homeSent=0L;lease.release(); if(everArmed.get())neutralCount=3 }
     override fun close() {
         stop()
         cancelled.set(true)
@@ -139,8 +197,16 @@ internal class Gimbal(
         }
     }
     private fun checkOpen() = check(!cancelled.get())
-    private fun drain() {
-        checkOpen();tx.recvAll(400);checkOpen();tx.sendAck()
+    private fun drain(warmup:Boolean=false) {
+        checkOpen()
+        // The camera advertises its channel in session-checked packets.
+        // Keep all eight ACKs. Shorten only the idle waits after the
+        // channel is known, with a full-length retry for slow firmware.
+        if(quickJoin && tx.cameraChannel!=tx.baseSeq)
+            tx.recvBurst(if(warmup)90 else 145,9)
+        else tx.recvAll(400)
+        checkOpen()
+        tx.sendAck()
     }
     private fun bootstrap() {
         checkOpen()
@@ -161,7 +227,7 @@ internal class Gimbal(
         val frame = DumlTransport.hex("000064006400c005140000640000019001c005140000640014006400c00514000064000101040102")
         frame[0]=tx.baseSeq.toByte(); frame[1]=(tx.baseSeq ushr 8).toByte()
         check(tx.handshake(frame, attempts=12)!=null)
-        repeat(5) { drain() }
+        repeat(5) { drain(warmup=true) }
         tx.syncSeqToPeerChannel()
         tx.sendDuml(0,0x81,OsmoCommands.APP_DEVICE_INFO,receiverType=8,receiverId=2,cmdType=4)
         drain()
@@ -169,11 +235,22 @@ internal class Gimbal(
         drain()
         tx.sendDuml(3,0xda,DumlTransport.hex("05ffffffff"),receiverType=3,receiverId=0)
         drain()
-        tx.sendDuml(4,0x50,heartbeat,receiverType=4,receiverId=0)
-        val first=tx.recvAll(600)
-        checkOpen()
-        tx.sendAck()
-        check(DumlTransport.findReply(first,4,0x50)!=null)
+        // Finish as soon as the registration reply arrives. Retry a missing
+        // heartbeat once before surrendering the socket.
+        var registered=false
+        for(attempt in 0..1){
+            checkOpen()
+            tx.sendDuml(4,0x50,heartbeat,receiverType=4,receiverId=0)
+            val by=System.nanoTime()+600*MS
+            do {
+                val replies=tx.recvBurst(35,4)
+                checkOpen()
+                if(replies.isNotEmpty())tx.sendAck()
+                registered=DumlTransport.findReply(replies,4,0x50)!=null
+            }while(!registered && System.nanoTime()<by)
+            if(registered)break
+        }
+        check(registered)
         beat=System.nanoTime()
         // Do not mark samples from the buffered registration burst as fresh.
         ready=true
@@ -182,7 +259,7 @@ internal class Gimbal(
     private fun process(datagrams: List<ByteArray>,now: Long) {
         for (d in datagrams) {
             val frames=DumlTransport.scanFrames(d)
-            if(frames.none{it.first==4 && (it.second==5 || it.second==0x50)})continue
+            if(frames.none{it.first==4 && (it.second==5 || it.second==0x50 || it.second==0x4c)})continue
             if(!history.fresh(d)){
                 if(frames.any{it.first==4 && it.second==5})stats.repeatPacket()
                 continue
@@ -190,11 +267,19 @@ internal class Gimbal(
             for ((set,cmd,payload) in frames) {
                 if(set!=4)continue
                 if(cmd==0x50 && payload.isNotEmpty())beat=now
+                if(cmd==0x4c)synchronized(lock){
+                    if(homeSent!=0L && centerAck==0L && now-homeSent in 0..2000*MS && payload.isNotEmpty()){
+                        // Pocket firmware may report a one- or two-byte status.
+                        // An empty transport ACK supplies no completion evidence.
+                        centerAck=if(payload.size<=2 && payload.all{it.toInt()==0})now else -1L
+                    }
+                }
                 if(cmd==5){
                     val p=parser.accept(payload,now)
                     stats.sample(p,now,payload.size,parser.issue)
                     synchronized(lock){
                         qualified=parser.qualified
+                        if(parser.issue!=null)faultAt=now
                         feedbackIssue=parser.issue
                         pose=p
                         // A later valid packet, even in this burst, may not revive a lease.
@@ -214,7 +299,7 @@ internal class Gimbal(
             bootstrap()
             failure=words.gimbalLost
             var ackAt=0L
-            var pulseAt=beat+700*MS
+            val pulse=FeedbackPulse(beat)
             var presenceAt=beat+900*MS
             var nextStick=0L
             var driving=false
@@ -231,9 +316,8 @@ internal class Gimbal(
                     failure=words.invalidPose
                     break
                 }
-                if (now>=pulseAt) {
+                if (pulse.take(now,pose?.time)) {
                     tx.sendDuml(4,0x50,heartbeat,receiverType=4,receiverId=0)
-                    pulseAt=now+1000*MS
                 }
                 if (now>=presenceAt) {
                     tx.sendDuml(0,0x88,presence,receiverType=8,receiverId=1)
@@ -244,8 +328,19 @@ internal class Gimbal(
                     if (!healthy(checkAt)) lease.release()
                     val live=lease.read(checkAt)
                     if (live==null && driving) { neutralCount=3; driving=false; nextStick=0L }
-                    if (live!=null && checkAt>=nextStick && !cancelled.get()) {
-                        send(live);driving=true;nextStick=checkAt+50*MS
+                    if(homeAt!=0L && !cancelled.get()){
+                        val request=homeAt
+                        homeAt=0L
+                        if(checkAt-request in 0..250*MS && healthy(checkAt)){
+                            send(Stick.ZERO)
+                            driving=false;neutralCount=0;nextStick=0L
+                            // Kaze 04/4C FE08 is native recenter, never FE09 (camera flip).
+                            if(tx.sendDuml(4,0x4c,byteArrayOf(0xfe.toByte(),8),receiverType=4,receiverId=0,cmdType=2))
+                                homeSent=checkAt
+                        }
+                    } else if (live!=null && checkAt>=nextStick && !cancelled.get()) {
+                        send(if(protectChest)live.guardChest(pose,checkAt) else live)
+                        driving=true;nextStick=checkAt+50*MS
                     } else if (live==null && neutralCount>0 && checkAt>=nextStick) {
                         send(Stick.ZERO);neutralCount--;nextStick=checkAt+35*MS
                     }

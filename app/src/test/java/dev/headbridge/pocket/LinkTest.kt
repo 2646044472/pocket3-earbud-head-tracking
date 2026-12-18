@@ -63,6 +63,72 @@ class LinkTest {
         assertTrue(b.fold(0){acc,it->acc xor it.u()}==0)
     }
 
+    @Test(timeout=25_000) fun knownChannelCutsOnlyIdleWaitsAndNeverSendsMotion(){
+        fun measure(quick:Boolean):Long{
+            VirtualPocket(true,chest=true).use{sim->
+                val start=System.nanoTime()
+                sim.link.start(quick)
+                while(System.nanoTime()-start<10_000*MS && !sim.link.healthy(System.nanoTime()))Thread.sleep(15)
+                assertTrue(sim.link.healthy(System.nanoTime()))
+                assertTrue(sim.received.isEmpty())
+                assertTrue(sim.registration.containsAll(listOf(0x81,0x88,0x3da,0x450)))
+                return (System.nanoTime()-start)/MS
+            }
+        }
+        val normal=measure(false)
+        val fast=measure(true)
+        println("Loopback ready, full $normal ms, known channel $fast ms")
+        assertTrue("full=$normal, known=$fast",fast+900<normal)
+    }
+
+    @Test(timeout=22_000) fun recenterOnlyOnRequestAndWaitForFeedback(){
+        VirtualPocket(true).use{sim->
+            sim.yawOffset=13.0
+            sim.pitchOffset=6.0
+            val link=sim.link
+            link.start()
+            val end=System.nanoTime()+14_000*MS
+            while(System.nanoTime()<end && !link.healthy(System.nanoTime()))Thread.sleep(15)
+            assertTrue(link.healthy(System.nanoTime()))
+            assertFalse(sim.registration.contains(0x44c))
+            assertTrue(link.arm(System.nanoTime()))
+            val t=System.nanoTime()
+            assertTrue(link.move(Stick(1070,1140),t,t,link.pose!!.time))
+            Thread.sleep(60)
+            val press=System.nanoTime()
+            assertTrue(link.recenter(press))
+            val window=HomeWindow(press)
+            var state=HomeWindow.State.WAIT
+            while(state==HomeWindow.State.WAIT){
+                Thread.sleep(24)
+                val now=System.nanoTime()
+                state=window.poll(now,link.centerAck,link.pose,link.healthy(now))
+            }
+            assertEquals(HomeWindow.State.READY,state)
+            assertEquals(1,sim.registration.count{it==0x44c})
+            assertEquals(32.8,link.pose!!.yaw,.11)
+            assertEquals(-6.0,link.pose!!.pitch,.11)
+            assertTrue(sim.received.last().second.contentEquals(Stick.ZERO.payload()))
+            fun center(reply:ByteArray?):HomeWindow.State{
+                sim.centerReply=reply
+                val pressed=System.nanoTime()
+                assertTrue(link.recenter(pressed))
+                val waiting=HomeWindow(pressed)
+                var result=HomeWindow.State.WAIT
+                while(result==HomeWindow.State.WAIT){
+                    Thread.sleep(25)
+                    val now=System.nanoTime()
+                    result=waiting.poll(now,link.centerAck,link.pose,link.healthy(now),link.homeSent)
+                }
+                return result
+            }
+            assertEquals(HomeWindow.State.READY,center(byteArrayOf(0)))
+            assertEquals(HomeWindow.State.REBASE,center(null))
+            assertEquals(HomeWindow.State.FAILED,center(byteArrayOf(1)))
+            assertEquals(4,sim.registration.count{it==0x44c})
+        }
+    }
+
     @Test(timeout=25_000) fun registrationAndTimeoutOnLoopback(){
         val sim=VirtualPocket()
         val link=sim.link

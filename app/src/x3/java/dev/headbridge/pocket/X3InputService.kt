@@ -155,7 +155,10 @@ internal class X3Reader(
             }
         }
     }
-    fun start(service:Class<out X3InputService> = X3InputService::class.java){
+    private var source:Class<out X3InputService> = X3InputService::class.java
+    fun replacement()=X3Reader(context,onFrame,broken,notice).also{it.source=source}
+    fun start(service:Class<out X3InputService> = source){
+        source=service
         check(!closed && !bound)
         startedAt=SystemClock.elapsedRealtimeNanos()
         bound=context.bindService(Intent(context,service).putExtra("english",words.english),binding,Context.BIND_AUTO_CREATE)

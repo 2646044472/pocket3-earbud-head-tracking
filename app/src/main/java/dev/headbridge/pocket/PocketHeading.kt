@@ -1,0 +1,137 @@
+package dev.headbridge.pocket
+
+import kotlin.math.*
+
+/** Tested on a 49-byte Pocket 3 04/05 report. Floats at 24..39 form a
+ * unit quaternion (w,x,y,z). Its lens heading follows a joystick pan while
+ * heading minus joint pan remains stable. No compass or phone pose required.
+ * This layout is empirical. Do not treat padding or a different layout as zero. */
+internal object PocketHeading {
+    fun decode(b:ByteArray):Angles? {
+        if(b.size!=49)return null
+        fun f(o:Int)=Float.fromBits(b.u16(o) or (b.u16(o+2) shl 16)).toDouble()
+        val w=f(24);val x=f(28);val y=f(32);val z=f(36)
+        val n=w*w+x*x+y*y+z*z
+        if(n !in .995..1.005)return null
+        val a=2*(w*z+x*y)
+        val c=n-2*(y*y+z*z)
+        // Near vertical the azimuth of the optical axis is ill-defined.
+        if(hypot(a,c)<.30*n)return null
+        val up=asin((2*(w*y-z*x)/n).coerceIn(-1.0,1.0))
+        return Angles(Math.toDegrees(atan2(a,c)),Math.toDegrees(up))
+    }
+}
+
+// Outer plausibility bounds for a passive excursion only. These are
+// neither additional command travel nor claims about mechanical range.
+internal const val CHEST_MAX_PAN=108.0
+internal const val CHEST_MAX_TILT=64.0
+
+/** Preserve the unwrapped mechanical turn index. */
+internal fun CameraPose.forward()=copy(yaw=yaw-wrap(yaw),pitch=.0)
+internal fun CameraPose.inChestRange()=abs(wrap(yaw))<=Response.CHEST.panLimit+6 &&
+    abs(pitch)<=Response.CHEST.tiltLimit+6
+
+/** One observed reference for both sensors. Never move the zero for a
+ * sustained side glance. Wrap the difference, not two separately clipped pans. */
+internal class ChestReference {
+    private var zero:Double?=null
+    private var base:Rotation?=null
+    private var previous:CameraPose?=null
+    // Bound interpolation to two real, consecutive samples in this epoch.
+    private var earlier:CameraPose?=null
+    private var lastTime=Long.MIN_VALUE
+    private var heading=.0
+    private var speed=.0
+    private var initialUp=.0
+    private var tilt=.0
+    private var tiltSpeed=.0
+    private var missing:Long?=null
+    private var fault=false
+    val aligned get()=zero!=null
+    val waiting get()=missing!=null
+    fun failed(now:Long)=fault || missing?.let{now-it>680*MS}==true
+    val delta get()=wrap(heading-(zero?:heading))
+    val tiltDelta get()=wrap(tilt-initialUp)
+    val sampleTime get()=previous?.time
+    fun reset(){
+        base=null;zero=null;previous=null;earlier=null;lastTime=Long.MIN_VALUE
+        heading=.0;speed=.0;missing=null;fault=false
+        initialUp=.0;tilt=.0;tiltSpeed=.0
+    }
+
+    /** Drop only interpolation history after independently verifying
+     * continuity. Retain the exact hand-set head and handle origins. */
+    fun resume(reference:Rotation?,p:CameraPose,now:Long):Boolean{
+        if(!aligned || reference!==base || !p.valid(now) || p.handleYaw?.isFinite()!=true ||
+            p.handleUp?.isFinite()!=true || p.time<=lastTime || fault)return false
+        earlier=null;previous=null;missing=null
+        update(reference,p,now)
+        return previous===p && aligned && !waiting
+    }
+
+    fun update(reference:Rotation?,p:CameraPose?,now:Long){
+        if(base!==reference){reset();base=reference}
+        if(reference==null || fault)return
+        val h=p?.handleYaw
+        val u=p?.handleUp
+        if(p==null || !p.valid(now) || h==null || !h.isFinite() || u==null || !u.isFinite()){
+            if(aligned && missing==null)missing=now
+            speed=.0;tiltSpeed=.0;earlier=null
+            return
+        }
+        val last=previous
+        if(last!=null && last.feedbackEpoch!=p.feedbackEpoch){
+            fault=true
+            return
+        }
+        if(p.time<=lastTime)return
+        val d=wrap(h-heading)
+        val du=wrap(u-tilt)
+        lastTime=p.time
+        speed=.0;tiltSpeed=.0;earlier=null
+        if(last!=null){
+            val dt=p.time-last.time
+            // A reset of an inertial reference is not a 180-degree body turn.
+            if(max(abs(d),abs(du))>4.5+minOf(dt,220*MS)*5.4e-7){
+                if(missing==null)missing=now
+                if(dt>=300*MS)fault=true
+                return
+            }
+            if(missing==null && dt in 42*MS..158*MS)earlier=last
+            if(dt in 42*MS..158*MS && abs(d)>.75)
+                speed=(d/(dt*1e-9)).coerceIn(-300.0,300.0)
+            if(dt in 42*MS..158*MS && abs(du)>.75)
+                tiltSpeed=(du/(dt*1e-9)).coerceIn(-240.0,240.0)
+        }
+        if(zero==null){zero=h;initialUp=u}
+        heading=h;tilt=u;previous=p;missing=null
+    }
+
+    /** Camera reports arrive about every 100 ms. Remove shared motion
+     * between reports only up to the measured head displacement. A phone
+     * rotation, stale sample, or rate alone can never turn the camera. */
+    fun relative(head:Angles,headAt:Long,matched:Angles?):Angles{
+        if(!aligned)return head
+        val current=previous?:return head
+        val dt=headAt-current.time
+        // X3 and Wi-Fi arrive independently. If camera data leads X3,
+        // interpolate the handle orientation at the earbud timestamp.
+        // Never unwrap the optical axis independently of the joint.
+        val prior=earlier
+        if(!waiting && prior!=null && dt in -95*MS until 0L && headAt>=prior.time){
+            val back=(-dt).toDouble()/(current.time-prior.time)
+            val pan=delta+back*wrap(prior.handleYaw!!-heading)
+            val pitch=tiltDelta+back*wrap(prior.handleUp!!-tilt)
+            return Angles(wrap(head.right-pan),wrap(head.up-pitch))
+        }
+        fun shared(value:Double,atReport:Double?,rate:Double):Double{
+            if(waiting || dt !in 1..135*MS || atReport==null || abs(rate)<=12.0)return .0
+            val move=wrap(value-atReport)
+            return if(move*rate>0)sign(move)*min(abs(move),abs(rate)*dt*1e-9) else .0
+        }
+        val yaw=wrap(head.right-delta-shared(head.right,matched?.right,speed))
+        val up=wrap(head.up-tiltDelta-shared(head.up,matched?.up,tiltSpeed))
+        return Angles(yaw,up)
+    }
+}

@@ -30,7 +30,7 @@ class SetupProvider:ContentProvider() {
     override fun delete(uri:Uri,selection:String?,selectionArgs:Array<out String>?)=0
     override fun update(uri:Uri,values:ContentValues?,selection:String?,selectionArgs:Array<out String>?)=0
     companion object {
-        private val METHODS=setOf("check","start10","start20","start60","reconnect","prime",
+        private val METHODS=setOf("check","start0","start10","start20","start60","reconnect","prime",
             "recover","prove","live","ping","signal","ending","restored","verify","untouched","status")
     }
 }

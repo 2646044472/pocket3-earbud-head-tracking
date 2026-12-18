@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class Pilot {
     static final String X3="OPPO Enco X3";
-    static final Uri CHANNEL=Uri.parse("content://dev.headbridge.pocket.preparation");
+    static final Uri CHANNEL=Uri.parse("content://dev.headbridge.pocket.local.preparation");
     static final File HOME=new File("/data/local/tmp/sw-x3-070");
     static final File OLD=new File("/data/local/tmp/sw-head-window-v1");
     static boolean supported(){
@@ -50,12 +50,41 @@ public final class Pilot {
         System.out.println("SW7 "+s);
         System.out.flush();
     }
-    // Use Android's standard shell content client. The UID remains shell,
-    // and the platform and the receiving provider enforce their normal checks.
+    // For mobile preparation only, exchange fixed status words with the
+    // authorizing app over inherited descriptors. After setup the original
+    // independent content client takes over, including all recovery paths.
+    private static boolean mobile="1".equals(System.getenv("VELA_SETUP_PIPE"));
+    private static final java.util.concurrent.ExecutorService requests=
+        java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static final FileOutputStream request=new FileOutputStream(FileDescriptor.err);
+    private static String progress(String method){
+        java.util.concurrent.Future<String> q=requests.submit(()->{
+            request.write(("VELA "+method+"\n").getBytes(StandardCharsets.US_ASCII));
+            request.flush();
+            StringBuilder state=new StringBuilder();
+            while(state.length()<=16){
+                int b=System.in.read();
+                if(b=='\n' && state.length()>0)return state.toString();
+                if(b<'a'||b>'z')break;
+                state.append((char)b);
+            }
+            return null;
+        });
+        try{return q.get(3400,TimeUnit.MILLISECONDS);}
+        catch(Exception unavailable){q.cancel(true);return null;}
+    }
     static String app(Context c,String method){
-        if(!Set.of("status","check","recover","start10","start20","start60","reconnect",
+        if(!Set.of("status","check","recover","start0","start10","start20","start60","reconnect",
                 "prime","prove","live","ping","signal","ending","restored","verify","untouched").contains(method))
             return "unavailable";
+        if(mobile && Set.of("status","start0","ping","prime","reconnect","prove","live").contains(method)){
+            String reply=progress(method);
+            if(method.equals("status"))android.util.Log.i("VelaSetup",reply==null?"Progress: client":"Progress: binder");
+            if(reply==null || method.equals("live"))mobile=false;
+            if(reply!=null)return reply;
+            // Only the first, read-only probe may fall back. Never duplicate a command.
+            if(!method.equals("status"))return "unavailable";
+        }
         try{
             String value=single(4400,"/system/bin/content","call","--uri",CHANNEL.toString(),"--method",method);
             String begin="Result: Bundle[{x3=";
@@ -116,6 +145,7 @@ public final class Pilot {
             Plan plan=new Plan(phone);
             switch(op){
                 case "recover": plan.recover();break;
+                case "start0": plan.run(0);break;
                 case "start10": plan.run(10);break;
                 case "start20": plan.run(20);break;
                 case "start60": plan.run(60);break;

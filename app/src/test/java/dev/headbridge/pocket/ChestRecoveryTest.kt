@@ -1,0 +1,263 @@
+package dev.headbridge.pocket
+
+import org.junit.Assert.*
+import org.junit.Test
+import kotlin.math.*
+
+/** When the wearer turns faster than native follow, the joint can pass
+ * the recording window. Only fresh inward commands may bring it back. */
+class ChestRecoveryTest {
+    private fun pose(ms:Long,pan:Double,up:Double,body:Double=.0,lean:Double=.0)=
+        CameraPose(pan,-up,ms*MS,lens=Angles(wrap(body+pan),lean+up))
+    @Test fun sweepsBeyondOldCutoffCatchUpWithoutLosingAnAxis(){
+        for(sign in listOf(-1,1))for(vertical in listOf(false,true)){
+            val f=Follower()
+            val p=pose(0,.0,.0)
+            assertTrue(f.arm(p,0,false,Response.CHEST))
+            val steps=if(vertical)listOf(0,9,23,37,45,48,42,33,22,10,2,0)
+                else listOf(0,11,27,43,54,58,53,45,32,17,6,1)
+            var count=0
+            for((i,deg) in steps.withIndex()){
+                val j=sign*deg.toDouble()
+                val turn=-sign*min(i*18,96).toDouble()
+                val t=i*100L
+                val cam=if(vertical)pose(t,.0,j,.0,turn*.62) else pose(t,j,.0,turn)
+                for(offset in listOf(0L,32L,64L)){
+                    val now=(t+offset)*MS
+                    val a=if(vertical)Angles(6.0,0.0) else Angles(0.0,-6.0)
+                    val cmd=f.tick(a,now,cam,now,1.0)
+                    assertTrue("at $t + $offset "+f.state,f.active)
+                    if(deg>(if(vertical)40 else 49)){
+                        val effort=if(vertical)cmd.pitch-1024 else cmd.yaw-1024
+                        assertTrue("never push toward the stop",effort*sign<=0)
+                        if(effort*sign < -110)count++
+                        if(i==5)assertTrue(if(vertical)cmd.yaw>1024 else cmd.pitch<1024)
+                    }
+                }
+            }
+            assertTrue("inward catch-up should be prompt $count",count>=3)
+        }
+    }
+    @Test fun fastWholeBodyTurnWithPlausibleOpticalMotion(){
+        for(dir in listOf(-1,1)){
+            val f=Follower()
+            val start=pose(0,.0,.0)
+            assertTrue(f.arm(start,0,false,Response.CHEST))
+            val travel=listOf(0,34,55,57,49,35,22,7,1,0)
+            for((i,v) in travel.withIndex()){
+                val t=i*100L
+                val camera=pose(t,-dir*v.toDouble(),.0,dir*min(i*37,119).toDouble())
+                val cmd=f.tick(Angles(.0,.0),t*MS,camera,t*MS,1.0)
+                assertTrue("step $i "+f.state,f.active)
+                if(v>=43)assertTrue((cmd.yaw-1024)*dir>=0)
+            }
+        }
+    }
+    @Test fun noInwardRecoveryOnJamLossImpossibleJumpOrStall(){
+        for(reason in 0..5){
+            val f=Follower()
+            val p=pose(0,39.0,.0)
+            assertTrue(f.arm(p,0,false,Response.CHEST,p.forward()))
+            var result=Stick.ZERO
+            for(i in 1..18){
+                val t=i*100L
+                val cam=when(reason){
+                    0->pose(t,51.0,.0).copy(jam=true)
+                    1->pose(t,51.0,.0).copy(lens=null)
+                    2->pose(t,-41.0,.0)
+                    3->pose(t,51.0,.0)
+                    4->pose(t,51.0,.0).copy(time=0)
+                    else->pose(t,51.0,.0)
+                }
+                val headAt=if(reason==5)0L else t*MS
+                result=f.tick(Angles(1.0,.0),headAt,cam,t*MS,1.0)
+                if(!f.active)break
+            }
+            assertFalse("reason $reason",f.active)
+            assertEquals(Stick.ZERO,result)
+            if(reason==3)assertEquals(words.panUnexpected,f.state)
+        }
+    }
+    private fun turnIntoCoast():Follower {
+        val f=Follower()
+        assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST))
+        for((i,yaw) in listOf(0,-18,-40,-65,-86,-100,-111).withIndex()){
+            val t=i*100L
+            val p=pose(t,yaw.toDouble(),.0,i*24.0)
+            val stick=f.tick(Angles(16.0,6.0),t*MS,p,t*MS,1.0)
+            assertTrue("at $t "+f.state,f.active)
+            if(yaw < -108){
+                assertEquals(Stick.ZERO,stick)
+                assertEquals(Stick.ZERO,Stick(1175,1245).guardChest(p,t*MS))
+            }
+        }
+        return f
+    }
+
+    @Test fun longSideCoastIsNeutralAndRequiresMeasuredReturn(){
+        val f=turnIntoCoast()
+        for((i,yaw) in listOf(-113,-110,-107,-105,-94).withIndex()){
+            val t=700L+i*100
+            val p=pose(t,yaw.toDouble(),.0,158.0)
+            val stick=f.tick(Angles(16.0,6.0),t*MS,p,t*MS,1.0)
+            assertTrue("at $t "+f.state,f.active)
+            if(yaw < -106)assertEquals(Stick.ZERO,stick)
+            else assertTrue("inward",stick.yaw>1024)
+        }
+        // A second crossing without clearing the edge cannot restart grace.
+        val t=1200*MS
+        assertEquals(Stick.ZERO,f.tick(Angles(.0,.0),t,pose(1200,-110.0,.0,176.0),t,1.0))
+        assertFalse(f.active)
+    }
+
+    @Test fun longSideCoastCannotIgnoreBadFeedbackOrWaitIndefinitely(){
+        for(fault in listOf("jam","no heading","stale head","stale camera","extreme","stuck")){
+            val f=turnIntoCoast()
+            for(t in 700L..1200L step 100){
+                val p=pose(t,-112.0,.0,154.0)
+                val sample=when(fault){
+                    "jam"->p.copy(jam=true)
+                    "no heading"->p.copy(lens=null)
+                    "stale camera"->p.copy(time=600*MS)
+                    "extreme"->pose(t,-127.0,.0,164.0)
+                    else->p
+                }
+                val headTime=if(fault=="stale head")600L else t
+                assertEquals(Stick.ZERO,f.tick(Angles(.0,4.0),headTime*MS,sample,t*MS,1.0))
+                if(!f.active)break
+            }
+            assertFalse(fault,f.active)
+            if(fault=="jam")assertEquals(words.blocked,f.state)
+            if(fault=="stuck")assertEquals(words.outsideLimits,f.state)
+        }
+    }
+
+    @Test fun skippedReportCannotExcuseAnUnrelatedReverse(){
+        for(dir in listOf(-1.0,1.0)){
+            val f=Follower()
+            assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST))
+            for(t in listOf(32L,64L,98L,136L,170L)){
+                f.tick(Angles(dir*24,.0),t*MS,pose(0,.0,.0),t*MS,1.0)
+            }
+            // A credible interval, but a stationary handle and opposite travel.
+            val frame=pose(205,-dir*14,.0)
+            assertEquals(Stick.ZERO,f.tick(Angles(dir*24,.0),205*MS,frame,205*MS,1.0))
+            assertFalse(f.active)
+            assertEquals(words.panUnexpected,f.state)
+        }
+    }
+
+    @Test fun preservedFramingCannotExtendTheOutwardTravel(){
+        for(dir in listOf(-1,1)){
+            val f=Follower()
+            val p=pose(0,dir*32.0,dir*28.0)
+            assertTrue(f.arm(p,0,false,Response.CHEST))
+            for(i in 1..14){
+                val at=50L*i
+                val j=min(i,13).toDouble()
+                val cam=pose(at,dir*(32+j),dir*(28+j))
+                val cmd=f.tick(Angles(dir*41.0,dir*33.0),at*MS,cam,at*MS,1.0)
+                assertTrue(f.active)
+                assertTrue(abs(p.yaw+f.target.right)<=43.01)
+                assertTrue(abs(-p.pitch+f.target.up)<=40.01)
+                if(j>=11)assertTrue((cmd.yaw-1024)*dir<=0)
+                if(j>=12)assertTrue((cmd.pitch-1024)*dir<=0)
+            }
+        }
+    }
+    @Test fun networkGuardCanOnlyRemoveOutwardMotion(){
+        for(d in listOf(-1,1))for(x in listOf(0.0,40.0,43.0,50.0,83.0))
+            for(y in listOf(.0,39.0,40.0,44.0,62.0)){
+                val cam=pose(100,d*x,d*y)
+                val outgoing=Stick(1024+d*155,1024+d*212)
+                val inward=Stick(1024-d*155,1024-d*212)
+                assertEquals(inward,inward.guardChest(cam,100*MS))
+                val clipped=outgoing.guardChest(cam,100*MS)
+                assertEquals(if(x>=43)1024 else outgoing.yaw,clipped.yaw)
+                assertEquals(if(y>=40)1024 else outgoing.pitch,clipped.pitch)
+                assertEquals(Stick.ZERO,inward.guardChest(cam,275*MS))
+                assertEquals(Stick.ZERO,inward.guardChest(cam.copy(lens=null),100*MS))
+                assertEquals(Stick.ZERO,inward.guardChest(cam.copy(jam=true),100*MS))
+            }
+    }
+
+    @Test fun oneEarlyFeedbackPulseCannotKeepAnOldCommandAlive(){
+        val pulse=FeedbackPulse(0)
+        val lease=CommandLease()
+        lease.arm(110*MS)
+        assertTrue(lease.publish(Stick(1050,990),110*MS,110*MS,100*MS))
+        assertFalse(pulse.take(250*MS,100*MS))
+        assertFalse(pulse.take(300*MS,100*MS))
+        assertTrue(pulse.take(310*MS,100*MS))
+        assertNull(lease.read(310*MS))
+        assertFalse(pulse.take(320*MS,100*MS))
+        assertFalse(pulse.take(700*MS,455*MS))
+        assertTrue(pulse.take(1310*MS,1150*MS))
+        assertFalse(pulse.take(1566*MS,1200*MS))
+        assertFalse(pulse.take(2100*MS,null))
+        assertFalse(pulse.take(2100*MS,1650*MS))
+        assertTrue(pulse.take(2100*MS,1880*MS))
+    }
+
+    @Test fun observedNativeSwingNeverMasksSustainedOpposition(){
+        val f=Follower()
+        f.arm(pose(0,.0,.0),0,false,Response.CHEST)
+        for(i in 1..20){
+            val t=i*100L
+            val joint=if(i<=2)-i*7.0 else -14+(i-2)*3.0
+            val base=min(26,i*13).toDouble()
+            val cam=pose(t,joint,.0,base)
+            val out=f.tick(Angles(-25.0,.0),t*MS,cam,t*MS,1.0)
+            if(!f.active){
+                assertTrue(i in 5..16)
+                assertEquals(Stick.ZERO,out)
+                break
+            }
+        }
+        assertFalse(f.active)
+        assertEquals(words.panUnexpected,f.state)
+    }
+
+    @Test fun optionalPitchBoostPreservesPanAndBounds(){
+        for(g in listOf(.3,.8,1.0,1.2))for(d in listOf(-1,1)){
+            val head=Angles(20.0*d,20.0*d)
+            val chest=followTarget(head,g,false,Response.CHEST,true)
+            assertEquals(head.right*g,chest.right,.0001)
+            assertEquals(head.up*g*1.1,chest.up,.0001)
+            assertEquals(head.up*g,followTarget(head,g,false,Response.CHEST,false).up,.0001)
+            assertEquals(head.up*g,followTarget(head,g,false,Response.DIRECT,true).up,.0001)
+            assertEquals(.0,followTarget(head,g,true,Response.CHEST,true).up,.0001)
+            assertEquals(d*40.0,followTarget(Angles(.0,d*66.0),1.0,false,Response.CHEST,true).up,.0001)
+            val f=Follower()
+            val p=pose(0,.0,.0)
+            f.arm(p,0,false,Response.CHEST,boost=true)
+            f.tick(head,35*MS,p,35*MS,g)
+            assertEquals(chest,f.target)
+        }
+    }
+    @Test fun smallPitchMovesEngageEarlierKeepScaleAndRejectImpacts(){
+        for(dir in listOf(-1,1)){
+            val f=Follower()
+            val cam=pose(0,.0,.0)
+            f.arm(cam,0,false,Response.CHEST)
+            var onset=0
+            for(i in 1..16){
+                val t=32L*i*MS
+                val cmd=f.tick(Angles(.0,dir*1.8),t,cam.copy(time=t),t,1.0)
+                if(cmd.pitch!=1024 && onset==0)onset=i*32
+                assertEquals(1024,cmd.yaw)
+                assertEquals(dir*1.8,f.target.up,.001)
+            }
+            println("Pitch onset $onset ms")
+            assertTrue("onset $onset",onset in 32..128)
+            assertEquals(dir*1.8,f.smoothed.up,.05)
+            val stable=Follower()
+            stable.arm(cam,0,false,Response.CHEST)
+            for(i in 1..120){
+                val t=32L*i*MS
+                val pitch=if(i%27==0)dir*16.0 else .82*cos(i*.37)
+                assertEquals(Stick.ZERO,stable.tick(Angles(.0,pitch),t,cam.copy(time=t),t,1.0))
+            }
+        }
+    }
+}

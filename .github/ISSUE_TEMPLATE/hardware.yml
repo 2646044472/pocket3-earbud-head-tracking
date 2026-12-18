@@ -17,6 +17,7 @@ body:
         - "Independent yaw and pitch"
         - "Camera pairing or feedback"
         - "Physical gimbal movement"
+        - "Chest mode and recovery"
         - "Stopping or restoration"
     validations:
       required: true
@@ -25,14 +26,14 @@ body:
     attributes:
       label: "Hardware and software"
       description: "App version or commit, phone model, Android API, earbud model and firmware. Include camera firmware if relevant."
-      placeholder: "SuiWang version, phone and OS, earbuds and firmware, camera firmware (if used)"
+      placeholder: "Vela version, phone and OS, earbuds and firmware, camera firmware (if used)"
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
       label: "Conditions and steps"
-      description: "Direct or USB preparation, codec, playback, sound settings and actions."
+      description: "Direct, Shizuku or USB setup, codec, phone and earbud effects, mount and actions."
     validations:
       required: true
   - type: textarea

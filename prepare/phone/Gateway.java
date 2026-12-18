@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets;
 /** One brief, explicitly requested capability exchange on an already bonded X3.
  * Use only the phone's own secure HFP connection. No voice, vendor identity substitution, HID
  * writes or policy changes. Link establishment requires disconnected HID.
- * Separate paired experiments require an existing, verified HID route. */
+ */
 final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
     final Context c;
     final BluetoothDevice d;
@@ -50,17 +50,15 @@ final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
         }
         return state()==target;
     }
-    private boolean reportLocal;
     boolean supported()throws Exception{
-        boolean hf=false,input=false,settings=false;
+        boolean hf=false,input=false;
         android.os.ParcelUuid[] uuids=d.getUuids();
         if(uuids==null || hfp==null || c.checkSelfPermission("android.permission.BLUETOOTH_PRIVILEGED")!=0)return false;
         for(android.os.ParcelUuid v:uuids){
             if(HF.equals(v.getUuid()))hf=true;
             if(v.toString().startsWith("00001124-"))input=true;
-            if(v.toString().startsWith("0000079a-"))settings=true;
         }
-        if(!hf || !input || !settings || !c.getPackageManager().hasSystemFeature(
+        if(!hf || !input || !c.getPackageManager().hasSystemFeature(
             "android.hardware.sensor.dynamic.head_tracker") || !Pilot.supported())return false;
         open=hfp.getClass().getMethod("connect",BluetoothDevice.class);
         close=hfp.getClass().getMethod("disconnect",BluetoothDevice.class);
@@ -91,12 +89,11 @@ final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
     boolean conditions(){
         return !end&&idle()&&hfp!=null&&a.isEnabled()&&state()==0&&SystemClock.elapsedRealtime()<until;
     }
-    interface During {void take(java.util.function.BooleanSupplier alive)throws Exception;}
-    private void exchange(During during)throws Exception{
+    private void exchange()throws Exception{
         BluetoothSocket s=d.createRfcommSocketToServiceRecord(HF);
         hfLink=s;
         guard=Executors.newSingleThreadScheduledExecutor();
-        until=SystemClock.elapsedRealtime()+(during!=null?23800:8100);
+        until=SystemClock.elapsedRealtime()+8100;
         long first=SystemClock.elapsedRealtime();
         guard.scheduleAtFixedRate(()->{
             try{if(!conditions()||(!monitoring&&SystemClock.elapsedRealtime()-first>4700))stopLink();}
@@ -108,7 +105,7 @@ final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
             log("Encrypted call control is ready on the paired X3. Voice audio is off.");
             int battery=c.getSystemService(android.os.BatteryManager.class).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
             int level=Math.min(5,Math.max(0,(battery+10)/20));
-            Exchange ex=reportLocal?Exchange.matchedPhone(level,android.os.Build.MANUFACTURER,android.os.Build.DEVICE):new Exchange(level);
+            Exchange ex=new Exchange(level);
             InputStream rx=s.getInputStream();OutputStream tx=s.getOutputStream();
             long start=SystemClock.elapsedRealtime(),complete=0;
             while(conditions()&&SystemClock.elapsedRealtime()-start<3800){
@@ -124,31 +121,7 @@ final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
                 }
             }
             log(ex.summary());
-            if(ex.complete()&&conditions()&&same()){
-                if(during==null)log("Local capabilities sent. Check the HID state reported by Android.");
-                else {
-                    // Keep servicing the same secure channel. A blocking read also
-                    // detects peer EOF, not just the local socket's connected flag.
-                    java.util.concurrent.atomic.AtomicBoolean live=new java.util.concurrent.atomic.AtomicBoolean(true);
-                    Thread reader=new Thread(()->{
-                        try {
-                            while(!end && live.get()){
-                                int v=rx.read();if(v<0)break;
-                                ex.receive(v,tx);
-                            }
-                        }catch(Exception e){} finally{live.set(false);}
-                    },"X3-Reply");
-                    reader.setDaemon(true);reader.start();
-                    log("X3_HOLD · Answered both requests. Keeping the same call control connection open.");
-                    try{
-                        during.take(()->live.get()&&s.isConnected()&&s==hfLink&&conditions()&&same());
-                    }finally{
-                        boolean ok=live.get()&&s.isConnected()&&s==hfLink&&conditions();
-                        live.set(false);stopLink();reader.join(500);
-                        log("X3_HOLD_END · Time after reply "+(SystemClock.elapsedRealtime()-complete)+" ms · Still connected "+ok);
-                    }
-                }
-            }
+            if(!ex.complete() || !conditions() || !same())throw new Plan.Stop("EXCHANGE");
         }catch(IOException e){throw new Plan.Stop("EXCHANGE");}
         finally{end=true;stopLink();guard.shutdownNow();}
     }
@@ -157,19 +130,18 @@ final class Gateway implements BluetoothProfile.ServiceListener,AutoCloseable {
     }
     // Hold only the already permitted, idle control connection. The app is
     // responsible for proving live frames after the phone has reconnected.
-    void use(boolean high,java.util.function.BooleanSupplier valid,During during)throws Exception{
+    void use(java.util.function.BooleanSupplier valid)throws Exception{
         if(!supported() || !idleNow() || am.getSpatializer().isEnabled() ||
                 !am.getSpatializer().isAvailable() || am.getSpatializer().isHeadTrackerAvailable() ||
                 !valid.getAsBoolean())throw new Plan.Stop("CALL");
         boolean music=am.isMusicActive();
-        reportLocal=high;
         needRestore=true;
         try{
             if(!Boolean.TRUE.equals(close.invoke(hfp,d))||!waitFor(0,2450))throw new Plan.Stop("CALL");
             SystemClock.sleep(270);
-            if(state()!=0 || !same() || (!high && am.isMusicActive()!=music) || !valid.getAsBoolean())
+            if(state()!=0 || !same() || am.isMusicActive()!=music || !valid.getAsBoolean())
                 throw new Plan.Stop("ROUTE");
-            exchange(during);
+            exchange();
         } finally {
             end=true;
             stopLink();

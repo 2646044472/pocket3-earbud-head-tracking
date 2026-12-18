@@ -326,6 +326,26 @@ esac""",
         self.assertTrue((self.root / "closed").is_file())
         (self.root / "active").rmdir()
 
+    def test_manual_guard_renews_and_closes_after_heartbeat_loss(self):
+        self.root.mkdir()
+        (self.root / "sw7").write_text("SW7")
+        (self.root / "active").mkdir()
+        (self.root / "request").touch()
+        (self.root / "renew").touch()
+        source = (
+            self.usb.script("watch.sh")
+            .replace("/proc/uptime", "uptime")
+            .replace("sleep 1", "if grep -q '^100' uptime; then echo 112.00 0 > uptime; touch renew; elif grep -q '^112' uptime; then echo 125.00 0 > uptime; else echo 130.00 0 > uptime; fi")
+        )
+        (self.root / "uptime").write_text("100.02 5\n")
+        env = dict(os.environ, PATH=str(self.folder) + ":/usr/bin:/bin")
+        subprocess.run(["sh", "-c", source, "watch.sh", "manual"],
+                       cwd=self.root, env=env, check=True, timeout=4)
+        self.assertEqual(self.changes(), ["unrestrict-ht", "restrict-ht"])
+        self.assertTrue((self.root / "closed").is_file())
+        self.assertTrue((self.root / "uptime").read_text().startswith("130."))
+        (self.root / "active").rmdir()
+
     def test_show(self):
         with patch.object(self.usb, "shell", return_value="Result: Bundle[{x3=ready}]"):
             self.usb.show()

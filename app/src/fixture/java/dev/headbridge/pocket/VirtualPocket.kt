@@ -9,7 +9,7 @@ import kotlin.concurrent.thread
 import kotlin.math.*
 
 /** Loopback-only camera for unit tests and Android emulator checks. Never in release APKs. */
-internal class VirtualPocket(private val moving:Boolean=false):AutoCloseable {
+internal class VirtualPocket(private val moving:Boolean=false,private val chest:Boolean=false):AutoCloseable {
         val clientId=DjiPairMessagePayload.newInstallIdentity()
         private val local=InetAddress.getByName("127.0.0.1")
         val tcp=ServerSocket(0,2,local)
@@ -19,7 +19,7 @@ internal class VirtualPocket(private val moving:Boolean=false):AutoCloseable {
         val sendTelemetry=AtomicBoolean(true)
         val repeatTelemetry=AtomicBoolean(false)
         @Volatile var modeBits=0x84
-        @Volatile var feedbackSize=50
+        @Volatile var feedbackSize=if(chest)49 else 50
         private val stop=AtomicBoolean(false)
         val received=LinkedBlockingQueue<Pair<Long,ByteArray>>()
         val registration=ConcurrentLinkedQueue<Int>()
@@ -27,7 +27,7 @@ internal class VirtualPocket(private val moving:Boolean=false):AutoCloseable {
         val message=ConcurrentLinkedQueue<String>()
         private val handshake=thread(isDaemon=true) {
             try{
-                tcp.accept().use{
+                while(!stop.get())tcp.accept().use{
                     it.soTimeout=2000
                     val expected=OsmoCommands.setPairingPin("osmo",identifier=clientId)
                     val b=ByteArray(expected.size)
@@ -36,6 +36,8 @@ internal class VirtualPocket(private val moving:Boolean=false):AutoCloseable {
                 }
             }catch(_:SocketException){}
         }
+        @Volatile var centerReply:ByteArray?=byteArrayOf(0,0)
+        @Volatile var handleOffset=0.0
         @Volatile var yawOffset=0.0
         @Volatile var pitchOffset=0.0
         private val mock=thread(isDaemon=true) {
@@ -72,6 +74,11 @@ internal class VirtualPocket(private val moving:Boolean=false):AutoCloseable {
                             for((set,cmd,data) in DumlTransport.scanFrames(b)) {
                                 registration.add((set shl 8) or cmd)
                                 if(set==4 && cmd==0x50){ duml(cmd,byteArrayOf(0));streaming=true }
+                                if(set==4 && cmd==0x4c && data.contentEquals(byteArrayOf(0xfe.toByte(),8))){
+                                    velocity=Stick.ZERO
+                                    yawOffset=0.0;pitchOffset=0.0
+                                    centerReply?.let{duml(cmd,it)}
+                                }
                                 if(set==4 && cmd==1 && data.size==10) {
                                     operationHeaders.add(b.copyOfRange(24,31))
                                     velocity=Stick(data.u16(0),data.u16(4))
@@ -88,8 +95,8 @@ internal class VirtualPocket(private val moving:Boolean=false):AutoCloseable {
                     }
                     previous=now
                     if(streaming && sendTelemetry.get() && now>=next){
-                        val pitch=((-6.0-pitchOffset)*10).roundToInt()
-                        val yaw=((32.8+yawOffset)*10).roundToInt()
+                        val pitch=(((if(chest).0 else -6.0)-pitchOffset)*10).roundToInt()
+                        val yaw=(((if(chest).0 else 32.8)+yawOffset)*10).roundToInt()
                         val copy=recent
                         if(repeatTelemetry.get() && copy!=null)udp.send(DatagramPacket(copy,copy.size,remote!!))
                         else {
@@ -99,6 +106,15 @@ internal class VirtualPocket(private val moving:Boolean=false):AutoCloseable {
                             telemetry[4]=yaw.toByte();telemetry[5]=(yaw shr 8).toByte()
                             telemetry[6]=modeBits.toByte()
                             telemetry[20]=pitch.toByte();telemetry[21]=(pitch shr 8).toByte()
+                            if(chest){
+                                // Handle heading can reset independently of the joint.
+                                // joint fields and a 49-byte optical attitude.
+                                val pan=Math.toRadians(yaw/10.0+handleOffset)/2
+                                val up=Math.toRadians(-pitch/10.0)/2
+                                val q=Rotation(cos(pan),.0,.0,sin(pan))*Rotation(cos(up),.0,sin(up),.0)*Rotation(.0,1.0,.0,.0)
+                                val data=java.nio.ByteBuffer.wrap(telemetry).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                                for((i,v) in listOf(q.w,q.x,q.y,q.z).withIndex())data.putFloat(24+4*i,v.toFloat())
+                            }
                             duml(5,telemetry.copyOf(feedbackSize))
                         }
                         next=now+80*MS
@@ -106,7 +122,9 @@ internal class VirtualPocket(private val moving:Boolean=false):AutoCloseable {
                 }
             }catch(_:SocketException){}
         }
-        val link=Gimbal({}, {}, {message.add(it)},{message.add("failure $it")},clientId,"127.0.0.1",udp.localPort,tcp.localPort)
+        fun openLink(state:(String)->Unit,ended:(String)->Unit)=
+            Gimbal({}, {},state,ended,clientId,"127.0.0.1",udp.localPort,tcp.localPort)
+        val link=openLink({message.add(it)},{message.add("failure $it")})
         override fun close(){
             link.close();Thread.sleep(110)
             stop.set(true);tcp.close();udp.close()
