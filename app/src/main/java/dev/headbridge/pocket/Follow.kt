@@ -88,6 +88,8 @@ internal class Follower {
     private var counterArc=.0
     private var opticalCatch=false
     private var postHome=false
+    private var settleUntil=0L
+    val settling get()=active && postHome
     private var quietSince:Long?=null
     private var opticalRun=.0
     private var recentSweep:Long?=null
@@ -118,7 +120,7 @@ internal class Follower {
         // Native return can complete before the wearer finishes turning.
         // Keep camera forward until fresh relative yaw agrees across reports.
         awaitingYaw=afterTurn && mode==Response.CHEST
-        postHome=awaitingYaw;quietSince=null
+        postHome=awaitingYaw;quietSince=null;settleUntil=now+600*MS
         opticalRun=.0;recentSweep=null;recentJointMotion=null;rescueUsed=false
         lastLookStamp=null;stableYawSince=null
         bodyPriorityAt=if(awaitingYaw)now else null
@@ -284,7 +286,12 @@ internal class Follower {
                     quietSince=null
                 }else{
                     val since=quietSince?:cam.time.also{quietSince=it}
-                    if(cam.time-since>=270*MS)postHome=false
+                    if(cam.time>=settleUntil && cam.time-since>=370*MS){
+                        postHome=false
+                        // Start from the measured tilt, never the pre-home target.
+                        filter.reset(Angles(-wrap(origin.yaw),pu))
+                        tiltRate.reset();pitchWatch.reset();vertical.reset()
+                    }
                 }
             }
             // Separate optical progress from a stalled relative joint.
@@ -474,7 +481,7 @@ internal class Follower {
         val coastPan=chest && ((postHome && abs(panPos)<=5) ||
             (!centeringChest && now<yawTurnUntil && abs(smoothed.right)<2.1 && abs(panPos)<20) ||
             panSwing.closing(yawError,now))
-        val coastTilt=holdHead || chest && ((now<tiltTurnUntil && abs(smoothed.up)<1.15 && abs(tiltPos)<12) ||
+        val coastTilt=holdHead || postHome || chest && ((now<tiltTurnUntil && abs(smoothed.up)<1.15 && abs(tiltPos)<12) ||
             tiltSwing.closing(upError,now))
         // Do not yield all the way to a stop. A fresh counter-rotation can
         // warrant an inward correction before native follow has caught up.
@@ -512,7 +519,7 @@ internal class Follower {
                 lastCommand=Stick.ZERO
                 if(abs(panPos)<=5){
                     // Already physically centered. Remove the stale demand.
-                    postHome=true;quietSince=null;bodyPriorityAt=cam.time;blendAt=null
+                    postHome=true;quietSince=null;settleUntil=now+600*MS;bodyPriorityAt=cam.time;blendAt=null
                     awaitingYaw=true;stableYawSince=null
                     target=target.copy(right=forward)
                     filter.reset(smoothed.copy(right=forward))

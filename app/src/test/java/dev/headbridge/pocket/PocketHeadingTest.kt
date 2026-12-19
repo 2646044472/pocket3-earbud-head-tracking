@@ -17,6 +17,27 @@ class PocketHeadingTest {
         for((j,v) in listOf(q.w,q.x,q.y,q.z).withIndex())b.putFloat(24+4*j,(sign*v).toFloat())
         return b.array()
     }
+    @Test fun verifiedHomeUsesOnlySteadySmallOffsetsAndPreservesPitch(){
+        for(side in listOf(9.0,-8.0,29.0)){
+            val c=ChestReference()
+            var fixes=0
+            for(i in 0..18){
+                val t=i*100*MS
+                val yaw=min(i,10)*9.0
+                val p=CameraPose(.0,.0,t,lens=Angles(wrap(160+yaw),.0))
+                c.update(Rotation.IDENTITY,p,t)
+                if(i==0)c.verifiedHome(t)
+                val head=Angles(yaw+side,-15.0)
+                if(c.checkTurnYaw(head,t,true,true))fixes++
+                val value=c.chestGaze(head,t,head)
+                assertEquals(-15.0,value.up,.001)
+                if(i<14 || side>12)assertEquals(side,value.right,.001)
+                if(i>=15 && side<12)assertEquals(.0,value.right,.001)
+            }
+            assertEquals(if(side>12)0 else 1,fixes)
+        }
+    }
+
     @Test fun deceleratingTurnUsesPocketAcrossWrapWithoutChangingPitch(){
         for(dir in listOf(-1,1)){
             val c=ChestReference()

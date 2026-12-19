@@ -143,7 +143,8 @@ internal class Session(val app:Application){
         private set
     var pitchPlus=prefs.getBoolean("velaPitchPlus",true)
         private set
-    var chestPan=prefs.getFloat("velaPanGain",(gainFor(Response.CHEST)+.05).toFloat())
+    private val previousPan=prefs.getFloat("velaPanGain",(gainFor(Response.CHEST)+.05).toFloat())
+    var chestPan=prefs.getFloat("velaPanGain17",(previousPan+.05f).coerceAtMost(1.30f))
         .takeIf{it in .3f..1.30f}?.let{kotlin.math.round(it.toDouble()*20)/20}?:1.0
         private set
     val horizontalGain get()=panGain(gain,response,chestPan)
@@ -232,6 +233,8 @@ internal class Session(val app:Application){
             if(chest.failed(System.nanoTime()))words.mountLost else words.mountWaiting
         active && follower.checkingPan ->
             if(words.english)"Checking pan return" else "正在核对水平回摆"
+        active && follower.settling ->
+            if(words.english)"Centered · waiting for turn to settle" else "已回中 · 等转身稳定"
         active && chest.returningForward ->
             if(words.english)"Centering on new heading" else "转身回中 · 正在对齐新方向"
         active && follower.awaitingYaw ->
@@ -391,7 +394,7 @@ internal class Session(val app:Application){
         matchChest(motionPose,maxOf(now,System.nanoTime()))
         if(usesMount && chest.checkTurnYaw(chest.sampleTime?.let(stream::anglesAt),System.nanoTime(),
                 active && mountReady && stream.fresh(System.nanoTime()) &&
-                    (!homing || home?.fromTurn==true))){
+                    (!homing || home?.fromTurn==true),follower.settling && !homing)){
             android.util.Log.i("VelaSetup","Pocket yaw: compensated")
         }
         if(usesMount && chest.failed(System.nanoTime())){
@@ -421,7 +424,15 @@ internal class Session(val app:Application){
                 stop(words.feedbackLost);return
             }
             when(val outcome=attempt.poll(now,g.centerAck,p,g.healthy(now),g.homeSent)){
-                HomeWindow.State.WAIT->return
+                HomeWindow.State.WAIT->{
+                    val retry=attempt.retry(now)
+                    if(retry!=null && active && mountReady && stream.fresh(now) && g.recenter(now)){
+                        home=retry
+                        lastTurnHome=now
+                        android.util.Log.i("VelaSetup","Turn return: retry after measured progress")
+                    }
+                    return
+                }
                 HomeWindow.State.PREVIEW,HomeWindow.State.FAILED->{
                     val steady=outcome==HomeWindow.State.PREVIEW
                     val note=when {
@@ -457,7 +468,10 @@ internal class Session(val app:Application){
                         }
                         origin=base
                         lastControl=now
-                        if(attempt.fromTurn)android.util.Log.i("VelaSetup","Turn return: verified")
+                        if(attempt.fromTurn){
+                            chest.verifiedHome(p.time)
+                            android.util.Log.i("VelaSetup","Turn return: verified")
+                        }
                     }
                     alert=if(rebase){
                         if(words.english)"Using settled camera position" else "已按稳定后的镜头方向对齐"
@@ -788,7 +802,7 @@ internal class Session(val app:Application){
         gain=g.coerceIn(.3,1.2);response=r;reverseYaw=horizontal;reversePitch=vertical;background=bg
         prefs.edit().putFloat(if(r==Response.CHEST)"velaChestGain" else "velaGain",gain.toFloat()).putBoolean("x3ReverseYaw",reverseYaw)
             .putBoolean("x3ReversePitch",reversePitch).putString("velaProfile",r.name)
-            .putBoolean("background",bg).putFloat("velaPanGain",chestPan.toFloat()).putBoolean("velaPitchPlus",pitchPlus).apply()
+            .putBoolean("background",bg).putFloat("velaPanGain17",chestPan.toFloat()).putBoolean("velaPitchPlus",pitchPlus).apply()
         alert=""
         resetPreview()
         wake()

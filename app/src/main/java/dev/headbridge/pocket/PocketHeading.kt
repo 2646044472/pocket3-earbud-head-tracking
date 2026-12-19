@@ -45,6 +45,36 @@ internal class ChestReference {
     private var speed=.0
     private var yawCorrection=.0
     private val turnBias=TurnBias()
+    private var homeAt:Long?=null
+    private var steadyHome:CameraPose?=null
+    private var homeOffset=.0
+    private var lastHomeSample=-1L
+    fun verifiedHome(t:Long){
+        homeAt=t;steadyHome=null;lastHomeSample=t
+    }
+    // Only a verified automatic home may learn a small horizontal offset.
+    // Never sample a moving handle, an isolated frame or a held wide glance.
+    private fun checkHome(p:CameraPose,h:Angles):Boolean{
+        val start=homeAt?:return false
+        if(p.time<=lastHomeSample)return false
+        val gap=p.time-lastHomeSample
+        lastHomeSample=p.time
+        val residual=turnBias.apply(wrap(h.right-delta-yawCorrection))
+        if(p.time-start>8000*MS){homeAt=null;return false}
+        if(gap>235*MS || abs(wrap(p.yaw))>5 || abs(residual)>12 || abs(h.up)>55 ||
+            !residual.isFinite() || !h.up.isFinite()){
+            steadyHome=null;return false
+        }
+        val a=steadyHome
+        if(a==null || abs(wrap(p.handleYaw!!-a.handleYaw!!))>2 ||
+            abs(wrap(residual-homeOffset))>2.5){
+            steadyHome=p;homeOffset=residual;return false
+        }
+        if(p.time-a.time<320*MS)return false
+        homeAt=null;steadyHome=null
+        if(abs(residual)<1.5)return false
+        return alignYaw(h,p.time,h)
+    }
     private var initialUp=.0
     private var tilt=.0
     private var tiltSpeed=.0
@@ -57,6 +87,7 @@ internal class ChestReference {
     val tiltDelta get()=wrap(tilt-initialUp)
     val sampleTime get()=previous?.time
     fun reset(){
+        homeAt=null;steadyHome=null
         base=null;zero=null;previous=null;earlier=null;lastTime=Long.MIN_VALUE
         heading=.0;speed=.0;missing=null;fault=false
         turnBias.reset()
@@ -68,7 +99,7 @@ internal class ChestReference {
     fun resume(reference:Rotation?,p:CameraPose,now:Long):Boolean{
         if(!aligned || reference!==base || !p.valid(now) || p.handleYaw?.isFinite()!=true ||
             p.handleUp?.isFinite()!=true || p.time<=lastTime || fault)return false
-        turnBias.interrupt()
+        homeAt=null;turnBias.interrupt()
         earlier=null;previous=null;missing=null
         update(reference,p,now)
         return previous===p && aligned && !waiting
@@ -121,22 +152,27 @@ internal class ChestReference {
         val raw=relative(head,headAt,matched)
         if(abs(raw.up)>75 || !raw.right.isFinite())return false
         turnBias.reset()
+        homeAt=null
         yawCorrection=raw.right
         return true
     }
 
     // Only consume head samples paired to the same camera report.
     val returningForward get()=turnBias.returning
-    fun checkTurnYaw(matched:Angles?,now:Long,enabled:Boolean):Boolean{
+    fun checkTurnYaw(matched:Angles?,now:Long,enabled:Boolean,settling:Boolean=false):Boolean{
         val p=previous
+        if(!settling || !enabled)homeAt=null
         if(!enabled || !aligned || waiting || fault || p==null || !p.valid(now)){
             turnBias.interrupt()
             return false
         }
         if(now-p.time>145*MS){turnBias.interrupt();return false}
         if(matched==null)return false
-        return turnBias.observe(p.time,heading,wrap(p.yaw),
-            wrap(matched.right-delta-yawCorrection),matched.up)
+        if(turnBias.observe(p.time,heading,wrap(p.yaw),
+            wrap(matched.right-delta-yawCorrection),matched.up)){
+            homeAt=null;return true
+        }
+        return settling && checkHome(p,matched)
     }
 
     /** Reconstruct the forward ray in chest coordinates. The existing

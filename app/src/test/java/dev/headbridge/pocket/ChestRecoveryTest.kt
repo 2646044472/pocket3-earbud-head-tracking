@@ -132,6 +132,24 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun homeRetryRequiresProgressAndKeepsOriginalDeadline(){
+        var home=HomeWindow(0,0)
+        var sent=40L
+        var retries=0
+        for(i in 1..100){
+            val t=i*100L
+            val p=pose(t,38.0-(i%30)*.7,.0)
+            val result=home.poll(t*MS,(sent+40)*MS,p,true,sent*MS)
+            assertEquals(if(i==100)HomeWindow.State.FAILED else HomeWindow.State.WAIT,result)
+            home.retry(t*MS)?.let{
+                retries++
+                assertNull(home.retry(t*MS))
+                home=it;sent=t+40
+            }
+        }
+        assertEquals(2,retries)
+    }
+
     @Test fun nativeHomeWaitsWithoutRearmingDuringRepeatedSpins(){
         for(dir in listOf(-1,1)){
             val home=HomeWindow(0,0)
@@ -143,10 +161,11 @@ class ChestRecoveryTest {
             }
         }
         val stationary=HomeWindow(0,0)
-        for(i in 1..43){
+        for(i in 1..100){
             val ms=i*100L
             val state=stationary.poll(ms*MS,80*MS,pose(ms,13.0,.0),true,40*MS)
-            assertEquals(if(i==43)HomeWindow.State.FAILED else HomeWindow.State.WAIT,state)
+            assertNull(stationary.retry(ms*MS))
+            assertEquals(if(i==100)HomeWindow.State.FAILED else HomeWindow.State.WAIT,state)
         }
     }
 
@@ -236,7 +255,7 @@ class ChestRecoveryTest {
             fun trial(offset:Double,epoch:Long=0,ack:Boolean=true):HomeWindow.State{
                 val h=HomeWindow(at*MS,0)
                 var state=HomeWindow.State.WAIT
-                for(i in 1..44){
+                for(i in 1..101){
                     val t=at+i*100
                     val p=pose(t,offset,.0,dir*180.0).copy(feedbackEpoch=epoch)
                     state=h.poll(t*MS,if(ack)(at+60)*MS else 0,p,true,(at+30)*MS)
@@ -471,6 +490,21 @@ class ChestRecoveryTest {
             }
             assertEquals(!frozen,requested)
             assertEquals(!frozen,f.active)
+        }
+    }
+
+    @Test fun postHomeDoesNotDriveTiltAgainstNativeLevelLock(){
+        val f=Follower()
+        val p=pose(0,.0,.0)
+        assertTrue(f.arm(p,0,false,Response.CHEST,boost=true,afterTurn=true))
+        for(i in 1..30){
+            val ms=i*100L
+            val lean=min(i,20)*.2
+            val cam=pose(ms,.0,-lean,min(i,20)*6.0,lean)
+            val cmd=f.tick(Angles(.0,8.0),ms*MS,cam,ms*MS,1.2)
+            assertTrue(f.state,f.active)
+            if(i<=24)assertEquals(1024,cmd.pitch)
+            if(i==30)assertTrue(cmd.pitch>1024)
         }
     }
 

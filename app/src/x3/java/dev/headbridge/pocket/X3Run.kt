@@ -82,7 +82,8 @@ internal class X3Run(wasPending:Boolean=false) {
 
 /** A positive status shortens settling. When the reply is absent we can
  * rebase on steady camera telemetry, never on a timer alone. */
-internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=null) {
+internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=null,
+                          private val firstPress:Long=pressed,private val retries:Int=0) {
     val fromTurn get()=turnEpoch!=null
     enum class State { WAIT, READY, REBASE, PREVIEW, FAILED }
     private var anchor:CameraPose?=null
@@ -90,31 +91,38 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
     private var count=0
     private var confirmed=false
     private var priorTurnPose:CameraPose?=null
-    private var movingSteps=0
-    private var settleUntil=0L
+    private var retryAt:Long?=null
+    private var closer=0
+    fun retry(now:Long):HomeWindow?{
+        if(retryAt!=now)return null
+        retryAt=null
+        return HomeWindow(now,turnEpoch,firstPress,retries+1)
+    }
     fun poll(now:Long,ack:Long,pose:CameraPose?,healthy:Boolean,sent:Long=0L):State {
+        retryAt=null
         val dt=now-pressed
-        if(ack<0 || dt<0 || pose?.jam==true || (dt>4200*MS && (now>settleUntil || ack<=pressed)))return State.FAILED
+        if(ack<0 || dt<0 || pose?.jam==true)return State.FAILED
         if(fromTurn){
-            if(!healthy || pose==null || !pose.valid(now) || pose.feedbackEpoch!=turnEpoch ||
-                pose.handleYaw?.isFinite()!=true || pose.handleUp?.isFinite()!=true)return State.FAILED
-            // During continuous turning, native stabilization can trail by
-            // more than 8 degrees. Allow time to settle, with stick released.
-            // This never widens the center test or issues another home.
-            val prevTurn=priorTurnPose
-            if(prevTurn==null || pose.time>prevTurn.time){
+            if(now-firstPress>=10000*MS || !healthy || pose==null || !pose.valid(now) ||
+                pose.feedbackEpoch!=turnEpoch || pose.handleYaw?.isFinite()!=true ||
+                pose.handleUp?.isFinite()!=true)return State.FAILED
+            // Wait with the stick released. Retry only after fresh physical
+            // progress on BOTH the joint and optics, not on a frozen offset.
+            val prev=priorTurnPose
+            if(prev==null || pose.time>prev.time){
                 priorTurnPose=pose
-                if(prevTurn!=null){
-                    val span=pose.time-prevTurn.time
-                    val turn=wrap(pose.handleYaw!!-prevTurn.handleYaw!!)
+                if(prev!=null){
                     val offset=wrap(pose.yaw)
-                    val moving=span in 42*MS..158*MS && now-pose.time<=145*MS &&
-                        sent>0 && sent>=pressed && sent-pressed<=250*MS && ack in sent..now &&
-                        pose.time>ack && pose.inChestRange() && kotlin.math.abs(offset)<=20 &&
-                        kotlin.math.abs(turn) in (span*8e-8)..(span*5.4e-7) &&
-                        turn*offset<0 && kotlin.math.abs(wrap(pose.yaw-prevTurn.yaw))<=6
-                    movingSteps=if(moving)movingSteps+1 else 0
-                    if(movingSteps>=3)settleUntil=minOf(pressed+12000*MS,pose.time+1200*MS)
+                    val inward=wrap(prev.yaw-pose.yaw)
+                    val lensMove=wrap(pose.lens!!.right-prev.lens!!.right)
+                    val progress=pose.time-prev.time in 42*MS..158*MS &&
+                        now-pose.time<=120*MS && sent>0 && sent-pressed in 0..250*MS &&
+                        pose.time>sent && pose.inChestRange() && kotlin.math.abs(offset)>10 &&
+                        inward*offset>0 && lensMove*offset<0 &&
+                        kotlin.math.abs(inward) in .5..8.0 && kotlin.math.abs(lensMove) in .5..12.0
+                    closer=if(progress)closer+1 else 0
+                    if(closer>=2 && retries<2 && dt>=3000*MS && now-firstPress<=8500*MS)
+                        retryAt=now
                 }
             }
             // An ACK or a motionless off-axis joint alone cannot authorize
@@ -125,6 +133,7 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
                 return State.WAIT
             }
         }
+        if(!fromTurn && dt>4200*MS)return State.FAILED
         val accepted=ack>pressed && ack<=now
         if(confirmed!=accepted || !healthy || pose==null || !pose.valid(now)){
             anchor=null;count=0
