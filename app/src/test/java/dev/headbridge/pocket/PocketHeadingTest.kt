@@ -66,6 +66,23 @@ class PocketHeadingTest {
         }
     }
 
+    @Test fun forwardAfterFollowingResumesIsCapturedOnceAndOnlyWithinGracePeriod(){
+        for(delay in listOf(12,34)){
+            val c=ChestReference()
+            for(i in 0..42){
+                val t=i*100*MS
+                val joint=if(i in 7 until delay)18.0 else .0
+                c.update(Rotation.IDENTITY,CameraPose(joint,.0,t,lens=Angles(joint,.0)),t)
+                if(i==0)c.verifiedHome(t)
+                val h=Angles(if(i<delay)14.0 else if(i<delay+4)1.2 else 2.4,-12.0)
+                assertEquals(delay==12 && i==14,c.checkTurnYaw(h,t,true,i<=6))
+                val gaze=c.chestGaze(h,t,h)
+                if(i==delay+2)assertEquals(if(delay==12).0 else 1.2,gaze.right,.001)
+                assertEquals(-12.0,gaze.up,.001)
+            }
+        }
+    }
+
     @Test fun verifiedHomeUsesOnlySteadySmallOffsetsAndPreservesPitch(){
         for(side in listOf(3.0,-4.0,9.0,-8.0,29.0)){
             val c=ChestReference()

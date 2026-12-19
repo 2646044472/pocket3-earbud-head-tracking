@@ -55,7 +55,7 @@ internal class ChestReference {
     // After verified auto-home, keep ordinary side glances. An impossible
     // residual can otherwise hold the follower at center indefinitely.
     // Require longer paired evidence for that case and never change tilt.
-    private fun checkHome(p:CameraPose,h:Angles):Boolean{
+    private fun checkHome(p:CameraPose,h:Angles,settling:Boolean):Boolean{
         val start=homeAt?:return false
         if(p.time<=lastHomeSample)return false
         val gap=p.time-lastHomeSample
@@ -63,7 +63,7 @@ internal class ChestReference {
         val residual=turnBias.apply(wrap(h.right-delta-yawCorrection))
         if(p.time-start>8000*MS){homeAt=null;return false}
         val implausible=abs(residual)>100
-        if(gap>235*MS || abs(wrap(p.yaw))>5 || (!implausible && abs(residual)>5) || abs(h.up)>55 ||
+        if((implausible && !settling) || gap>235*MS || abs(wrap(p.yaw))>5 || (!implausible && abs(residual)>5) || abs(h.up)>55 ||
             !residual.isFinite() || !h.up.isFinite()){
             steadyHome=null;return false
         }
@@ -73,10 +73,13 @@ internal class ChestReference {
             steadyHome=p;homeSamples.start(residual);return false
         }
         homeSamples.add(residual)
-        if(p.time-a.time<(if(implausible)750 else 450)*MS || homeSamples.size<5)return false
+        val fast=abs(wrap(p.yaw))<=3 && abs(wrap(p.handleYaw!!-a.handleYaw!!))<=1 &&
+            homeSamples.nearForward()
+        val duration=when{implausible->750;fast->200;else->450}
+        if(p.time-a.time<duration*MS || homeSamples.size<(if(fast)3 else 5))return false
         val offset=homeSamples.median()
         homeAt=null;steadyHome=null
-        if(abs(offset)<1.5)return false
+        if(abs(offset)<.35)return false
         val corrected=h.copy(right=wrap(h.right+wrap(offset-residual)))
         return alignYaw(corrected,p.time,corrected)
     }
@@ -166,7 +169,9 @@ internal class ChestReference {
     val returningForward get()=turnBias.returning
     fun checkTurnYaw(matched:Angles?,now:Long,enabled:Boolean,settling:Boolean=false,homing:Boolean=false):Boolean{
         val p=previous
-        if(!settling || !enabled)homeAt=null
+        // The lens can settle before the wearer finishes looking around.
+        // Keep observing without holding the controls at center.
+        if(!enabled || homing || (!settling && homeAt?.let{now-it>3000*MS}==true))homeAt=null
         if(!enabled || !aligned || waiting || fault || p==null || !p.valid(now)){
             turnBias.interrupt()
             return false
@@ -177,7 +182,7 @@ internal class ChestReference {
             wrap(matched.right-delta-yawCorrection),matched.up,homing)){
             homeAt=null;return true
         }
-        return !homing && settling && checkHome(p,matched)
+        return checkHome(p,matched,settling)
     }
 
     /** Reconstruct the forward ray in chest coordinates. The existing
@@ -231,6 +236,7 @@ private class YawSamples {
     fun start(y:Double){values.clear();values.add(y)}
     fun accepts(y:Double)=abs(wrap(y-values.first()))<=2.0
     fun add(y:Double){values.add(values.first()+wrap(y-values.first()))}
+    fun nearForward()=values.all{abs(it)<=2.5} && values.max()-values.min()<=.75
     fun median():Double{
         val v=values.sorted()
         return wrap((v[(size-1)/2]+v[size/2])*.5)
