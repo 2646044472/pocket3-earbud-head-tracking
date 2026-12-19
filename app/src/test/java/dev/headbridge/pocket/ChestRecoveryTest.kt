@@ -525,6 +525,102 @@ class ChestRecoveryTest {
             }
         }
     }
+    @Test fun noBlindBandBetweenOrdinaryAndImplausibleYaw(){
+        for(dir in listOf(-1,1))for(degrees in listOf(89.9,90.0,90.1,95.0,99.9,100.0)){
+            val f=Follower()
+            val first=pose(0,.0,.0,179.0)
+            assertTrue(f.arm(first,0,false,Response.CHEST,afterTurn=true))
+            for(i in 1..10){
+                val cam=first.copy(time=i*100*MS)
+                f.tick(Angles(dir*degrees,.0),cam.time,cam,cam.time,2.0,chestPan=2.0)
+                assertTrue(f.active)
+            }
+            assertFalse("waiting at "+dir*degrees,f.waitingForHeading)
+            assertTrue("no side look at "+dir*degrees,dir*f.target.right>10)
+        }
+    }
+
+    @Test fun runningOscillationReleasesAfterHomeButNeverDuringOngoingTurn(){
+        for(hz in listOf(2.6,3.0,3.5))for(phase in 0..5)for(dir in listOf(-1,1)) {
+            val f=Follower()
+            val first=pose(0,.0,.0,179.0)
+            assertTrue(f.arm(first,0,false,Response.CHEST,afterTurn=true))
+            for(i in 1..30){
+                val yaw=179+dir*(min(i,12)*6.0+3.5*kotlin.math.sin(i*.2*Math.PI*hz+phase))
+                val cam=pose(i*100L,.0,.0,yaw)
+                f.tick(Angles(12.0,-5.0),cam.time,cam,cam.time,2.0,chestPan=2.0)
+                assertTrue(f.state,f.active)
+                if(i<=12)assertTrue("early release $i",f.settling)
+            }
+            assertFalse("stuck $hz $phase $dir",f.settling)
+            assertEquals(24.0,f.target.right,.001)
+        }
+    }
+
+    @Test fun delayAllowanceNeedsTwoCenteredFramesAndNeverOverridesJam(){
+        for(delay in listOf(76,95,110,111,150)){
+            val f=Follower()
+            val first=pose(0,.0,.0)
+            assertTrue(f.arm(first,0,false,Response.CHEST,afterTurn=true))
+            for(i in 1..15){
+                val t=i*100L
+                val cam=pose(t,if(i<=9)6.0 else .0,.0)
+                val now=cam.time+delay*MS
+                if(i==1)f.tick(Angles(8.0,.0),100*MS,first,100*MS,2.0)
+                if(i==1 && delay>145)f.tick(Angles(8.0,.0),200*MS,first,200*MS,2.0)
+                f.tick(Angles(8.0,.0),now,cam,now,2.0)
+                assertTrue(f.state,f.active)
+                if(i<=10)assertTrue(f.centeringChest)
+            }
+            assertEquals(delay>110,f.centeringChest)
+            val t=1600*MS+delay*MS
+            assertEquals(Stick.ZERO,f.tick(Angles(8.0,.0),t,pose(1600,.0,.0).copy(jam=true),t,2.0))
+            assertFalse(f.active)
+        }
+    }
+
+    @Test fun independentSliderRangeAndClippingAcrossEveryStep(){
+        for(x in 100..200)for(y in 100..200)for(dir in listOf(-1,1)){
+            val pose=Angles(dir*14.0,-dir*11.0)
+            val t=followTarget(pose,y*.01,false,Response.CHEST,chestPan=x*.01)
+            assertEquals(dir*14.0*x*.01,t.right,.0001)
+            assertEquals(-dir*11.0*y*.01,t.up,.0001)
+            val edge=followTarget(Angles(dir*65.0,-dir*50.0),y*.01,false,Response.CHEST,chestPan=x*.01)
+            assertEquals(dir*43.0,edge.right,.0001)
+            assertEquals(-dir*40.0,edge.up,.0001)
+        }
+    }
+
+    @Test fun opticalBrakeRejectsContinuingReverseAndLostFeedback(){
+        // Rounded trace from a low-gain turn with a missing 3.8 s report.
+        for(mode in listOf("jam","reverse","epoch","brake")){
+            val f=Follower()
+            val start=pose(0,23.1,.0,12.49)
+            assertTrue(f.arm(start,0,false,Response.CHEST,start.forward()))
+            val body=listOf(23.93,34.51,44.06,56.22,56.97,56.08,54.51)
+            val pan=listOf(25.88,28.46,30.11,36.58,39.71,44.18,47.45)
+            val times=listOf(100,200,300,500,600,700,800)
+            var p=start
+            for(t in 20..800 step 20){
+                val i=times.indexOf(t)
+                if(i>=0)p=pose(t.toLong(),pan[i],.0,body[i])
+                f.tick(Angles(30.0,.0),t*MS,p,t*MS,1.0)
+                assertTrue(f.state,f.active)
+            }
+            assertTrue("braking before fault",f.checkingPan)
+            val next=pose(900,if(mode=="reverse")51.0 else 49.7,.0,52.95)
+                .copy(jam=mode=="jam",feedbackEpoch=if(mode=="epoch")1 else p.feedbackEpoch)
+            assertEquals(1024,f.tick(Angles(30.0,.0),next.time,next,next.time,1.0).yaw)
+            assertEquals(mode,mode=="brake",f.active)
+            if(mode=="brake"){
+                val last=pose(1000,49.9,.0,52.95)
+                assertEquals(1024,f.tick(Angles(30.0,.0),last.time,last,last.time,1.0).yaw)
+                assertTrue(f.active)
+                assertFalse(f.checkingPan)
+            }
+        }
+    }
+
     @Test fun walkingWobbleAfterHomeReleasesBothAxesAcrossWrap(){
         val f=Follower()
         val p=pose(0,.0,.0,179.0)

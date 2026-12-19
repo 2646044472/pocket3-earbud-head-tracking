@@ -24,6 +24,7 @@ internal object PocketHeading {
 
 // Outer plausibility bounds for a passive excursion only. These are
 // neither additional command travel nor claims about mechanical range.
+internal const val CHEST_YAW_PLAUSIBLE=100.0
 internal const val CHEST_MAX_PAN=108.0
 internal const val CHEST_MAX_TILT=64.0
 
@@ -56,13 +57,15 @@ internal class ChestReference {
     // residual can otherwise hold the follower at center indefinitely.
     // Require longer paired evidence for that case and never change tilt.
     private fun checkHome(p:CameraPose,h:Angles,settling:Boolean):Boolean{
-        val start=homeAt?:return false
+        if(homeAt==null)return false
         if(p.time<=lastHomeSample)return false
         val gap=p.time-lastHomeSample
         lastHomeSample=p.time
         val residual=turnBias.apply(wrap(h.right-delta-yawCorrection))
-        if(p.time-start>8000*MS){homeAt=null;return false}
-        val implausible=abs(residual)>100
+        // Keep the verified observation while the same turn is still
+        // settling, however long the spin. Never bridge a long data gap.
+        if(gap>680*MS){homeAt=null;steadyHome=null;return false}
+        val implausible=abs(residual)>CHEST_YAW_PLAUSIBLE
         if((implausible && !settling) || gap>235*MS || abs(wrap(p.yaw))>5 || (!implausible && abs(residual)>5) || abs(h.up)>55 ||
             !residual.isFinite() || !h.up.isFinite()){
             steadyHome=null;return false

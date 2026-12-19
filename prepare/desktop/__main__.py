@@ -1,4 +1,4 @@
-"""Local Enco X3 setup for Vela 0.7.23. No network or background desktop service."""
+"""Local Enco X3 setup for Vela 0.7.24. No network or background desktop service."""
 
 import argparse
 import os
@@ -8,7 +8,7 @@ import zipfile
 from bridge import FILES, OCCUPIED, PENDING, Problem, Usb, digest
 from messages import ui
 
-VERSION = "0.7.23"
+VERSION = "0.7.24"
 TITLE = ui(
     f"Vela Setup  {VERSION}   ·   Enco X3 × Pocket 3",
     f"Vela准备  {VERSION}   ·   Enco X3 × Pocket 3",

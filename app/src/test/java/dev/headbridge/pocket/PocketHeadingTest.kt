@@ -17,6 +17,80 @@ class PocketHeadingTest {
         for((j,v) in listOf(q.w,q.x,q.y,q.z).withIndex())b.putFloat(24+4*j,(sign*v).toFloat())
         return b.array()
     }
+    @Test fun extendedSpinBeforeFirstPauseStillRecoversImpossibleResidual(){
+        for(dir in listOf(-1,1)){
+            val c=ChestReference()
+            val f=Follower()
+            val base=CameraPose(.0,.0,0,lens=Angles(178.0,.0))
+            assertTrue(f.arm(base,0,false,Response.CHEST,afterTurn=true))
+            c.update(Rotation.IDENTITY,base,0)
+            c.verifiedHome(0)
+            for(i in 1..126){
+                val t=i*100*MS
+                val body=dir*min(i,96)*15.0
+                val p=base.copy(time=t,lens=Angles(wrap(178.0+body),.0))
+                c.update(Rotation.IDENTITY,p,t)
+                val h=Angles(wrap(body+dir*(127.0+if(i>=120)14 else 0)),.0)
+                c.checkTurnYaw(h,t,true,f.waitingForHeading)
+                f.tick(c.chestGaze(h,t,h),t,p,t,2.0,chestPan=2.0)
+                assertTrue(f.active)
+            }
+            assertFalse(f.waitingForHeading)
+            assertEquals(dir*28.0,f.target.right,.001)
+        }
+    }
+
+    @Test fun staleHomeCannotRealignAfterMissingEarbudInterval(){
+        val c=ChestReference()
+        for(i in 0..25){
+            val t=i*100*MS
+            val p=CameraPose(.0,.0,t,lens=Angles(-178.0,.0))
+            c.update(Rotation.IDENTITY,p,t)
+            if(i==0)c.verifiedHome(t)
+            val h=if(i<10)null else Angles(150.0,.0)
+            assertFalse(c.checkTurnYaw(h,t,true,true))
+        }
+    }
+
+    @Test fun smallDriftOrSideGlanceAfterLongSpinWithDifferentSampleRates(){
+        var cases=0
+        for(dir in listOf(-1,1))for(rate in listOf(80,100,120))
+        for(deg in listOf(.0,1.4,4.5,7.0,20.0,42.0,65.0,89.0,99.9,130.0,179.8))
+        for(tilt in listOf(-23.0,.0,19.0))for(delay in listOf(0,40,80)){
+            val c=ChestReference()
+            val f=Follower()
+            val first=CameraPose(.0,.0,0,lens=Angles(177.0,.0))
+            c.update(Rotation.IDENTITY,first,0)
+            c.verifiedHome(0)
+            assertTrue(f.arm(first,delay*MS,false,Response.CHEST,afterTurn=true))
+            var changes=0
+            // Hold the lens at physical forward as the handle spins. Stop
+            // before a motor watchdog could fire on this stationary fixture.
+            var resumed=false
+            for(i in 1..165){
+                val t=i*rate*MS
+                val body=dir*min(i,145)*11.0
+                val p=first.copy(time=t,lens=Angles(wrap(177+body),.0))
+                c.update(Rotation.IDENTITY,p,t)
+                val a=Angles(wrap(body+dir*deg),tilt)
+                if(c.checkTurnYaw(a,t+delay*MS,true,f.waitingForHeading))changes++
+                val gaze=c.chestGaze(a,t,a)
+                f.tick(gaze,t,p,t+delay*MS,2.0,chestPan=2.0)
+                assertTrue(f.state,f.active)
+                assertEquals(tilt,gaze.up,.001)
+                if(i>145 && !f.centeringChest){
+                    resumed=true
+                    assertEquals(if(deg>5 && deg<=100)dir*deg else .0,gaze.right,.01)
+                    break
+                }
+            }
+            assertTrue("not released: $dir $rate $deg $tilt $delay",resumed)
+            assertEquals(if(deg>100 || deg in .35..5.0)1 else 0,changes)
+            cases++
+        }
+        println("Long spin zero cases=$cases")
+    }
+
     @Test fun repeatedTurnDoesNotTrapImpossibleYawAfterVerifiedHome(){
         for(verified in listOf(false,true))for(dir in listOf(-1,1)){
             val c=ChestReference()

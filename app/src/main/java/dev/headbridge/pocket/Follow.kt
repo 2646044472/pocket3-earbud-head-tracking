@@ -72,7 +72,9 @@ internal class Follower {
         private set
     private var checkingPanAt:Long?=null
     private var checkDirection=.0
+    private var checkingOvershoot=false
     private var checkReports=0
+    private var skippedSweepAt:Long?=null
     val checkingPan get()=active && checkingPanAt!=null
     var panFault=""
         private set
@@ -89,11 +91,41 @@ internal class Follower {
     val waitingForHeading get()=settling || (active && centeringChest && awaitingYaw)
     private var quietSince:Long?=null
     private var quietHeading=.0
+    private val sway=ArrayDeque<CameraPose>()
+    // Several strides may keep breaking the single-step test. Require a
+    // bounded arc AND repeated reversals, not just an expired timer.
+    private fun boundedSway(cam:CameraPose,valid:Boolean):Boolean{
+        if(!valid){sway.clear();return false}
+        sway.addLast(cam)
+        while(cam.time-sway.first().time>800*MS)sway.removeFirst()
+        if(sway.size<6 || cam.time-sway.first().time<550*MS)return false
+        val start=sway.first().handleYaw!!
+        var low=.0
+        var high=.0
+        var previous=.0
+        var direction=.0
+        var reversals=0
+        for(p in sway){
+            val y=wrap(p.handleYaw!!-start)
+            low=min(low,y);high=max(high,y)
+            if(high-low>8)return false
+            val step=y-previous
+            if(abs(step)>1){
+                if(step*direction<0)reversals++
+                direction=step
+            }
+            previous=y
+        }
+        return reversals>=2
+    }
     private var opticalRun=.0
     private var recentSweep:Long?=null
+    private var sweepDirection=.0
+    private var lastOpticalRate=.0
     private var recentJointMotion:Long?=null
     private var rescueUsed=false
     private var priorPanRate=.0
+    private var saturatedAt:Long?=null
     private var yieldingPan=false
     private var yieldingTilt=false
     private var lastHandle:Double?=null
@@ -113,13 +145,14 @@ internal class Follower {
         zero = base
         priorLook=null;recovering=false
         requestChestHome=false
-        lastSweep=null;checkingPanAt=null;checkReports=0;panFault=""
+        lastSweep=null;saturatedAt=null;skippedSweepAt=null;checkingPanAt=null;checkReports=0;panFault=""
         blendAt=null;invalidTiltAt=null;firstGoodHead=null
         // Native return can complete before the wearer finishes turning.
         // Keep camera forward until fresh relative yaw agrees across reports.
         awaitingYaw=afterTurn && mode==Response.CHEST
-        postHome=awaitingYaw;quietSince=null;settleUntil=now+600*MS
+        postHome=awaitingYaw;sway.clear();quietSince=null;settleUntil=now+600*MS
         opticalRun=.0;recentSweep=null;recentJointMotion=null;rescueUsed=false
+        sweepDirection=.0;lastOpticalRate=.0
         lastLookStamp=null;stableYawSince=null
         bodyPriorityAt=if(awaitingYaw)now else null
         counterArc=.0;opticalCatch=false;priorPanRate=.0;yieldingPan=false
@@ -236,6 +269,7 @@ internal class Follower {
             if(!mount || waitHeading || now-coasting>500*MS)return stop(words.outsideLimits)
             if(panPos>= -CHEST_MAX_PAN+2 && panMove>.8 && elapsed in 42*MS..158*MS)coastSince=null
         }
+        val previousOpticalRate=lastOpticalRate
         val wasUnwinding=panSwing.unwinding(now)
         val lastLook=priorLook
         if(priorLook==null || elapsed>0)priorLook=head
@@ -252,7 +286,7 @@ internal class Follower {
                 // A single missed 10 Hz report can straddle the fastest
                 // part of a turn. Accept that longer interval only for
                 // measured, physically consistent head and optical motion.
-                if(!mount || elapsed>235*MS || prior==null || now-headAt>65*MS ||
+                if(!mount || elapsed>235*MS || prior==null || now-headAt>=95*MS ||
                     now-cam.time>75*MS || abs(baseMotion)<5.0)return false
                 val lookChange=wrap(look-prior)
                 // When the handle carries the short end, optical motion
@@ -262,12 +296,29 @@ internal class Follower {
                 // When already returning to chest forward, the projected
                 // neck angle also changes with lean. Require a continuing
                 // same-direction sweep before accepting that larger change.
-                if(shortEnd && (abs(lookChange)<9.0 ||
-                    (centeringChest && continuingPan(baseMotion,lookChange))) &&
-                    abs(baseMotion)<=4.5+elapsed*3.2e-7 && abs(travel)<abs(baseMotion))return true
-                return (abs(lookChange)<=7+elapsed*7e-8 || (pan && continuingPan(baseMotion,lookChange))) &&
-                    abs(baseMotion)<=4.5+elapsed*5.4e-7 &&
-                    abs(travel+baseMotion)<=3+elapsed*1.8e-7
+                if(now-headAt<=65*MS){
+                    if(shortEnd && (abs(lookChange)<9.0 ||
+                        (centeringChest && continuingPan(baseMotion,lookChange))) &&
+                        abs(baseMotion)<=4.5+elapsed*3.2e-7 && abs(travel)<abs(baseMotion))return true
+                    if((abs(lookChange)<=7+elapsed*7e-8 || (pan && continuingPan(baseMotion,lookChange))) &&
+                        abs(baseMotion)<=4.5+elapsed*5.4e-7 &&
+                        abs(travel+baseMotion)<=3+elapsed*1.8e-7)return true
+                }
+                // The stick was already neutral during the missed report.
+                // Use a corroborated handle and head turn only to continue
+                // braking until the NEXT independent frame, never to drive.
+                if(pan && !waitHeading && !holdHead &&
+                    lastCommand.yaw==1024 && cam.feedbackEpoch==last.feedbackEpoch &&
+                    abs(baseMotion) in 24.0..(4.5+elapsed*5.4e-7) &&
+                    abs(travel) in 6.0..abs(baseMotion) &&
+                    (baseMotion+lookChange)*sign(baseMotion)>abs(baseMotion)*.25 &&
+                    (abs(baseMotion+travel)<=3+elapsed*1.8e-7 ||
+                        (shortEnd && abs(baseMotion+travel)<=3+elapsed*3.2e-7))){
+                    yawWatch.reset()
+                    skippedSweepAt=cam.time
+                    return true
+                }
+                return false
             }
             // Native follow keeps unwinding after a handle turn. When the
             // wearer is looking forward, do not race it back to center.
@@ -282,6 +333,7 @@ internal class Follower {
             if(postHome){
                 // Running can alternate +/- several degrees every report.
                 // Test the net heading change as well as the individual steps.
+                val jogging=boundedSway(cam,validPair && !holdHead && elapsed<=160*MS)
                 if(!validPair || abs(body)>max(4.5,elapsed*3.5e-8)){
                     quietSince=null
                 }else{
@@ -290,17 +342,20 @@ internal class Follower {
                         quietSince=cam.time
                         quietHeading=heading
                     }
-                    if(cam.time>=settleUntil && cam.time-quietSince!!>=370*MS){
-                        postHome=false
-                        // Start from the measured tilt, never the pre-home target.
-                        filter.reset(Angles(-wrap(origin.yaw),pu))
-                        tiltRate.reset();pitchWatch.reset();vertical.reset()
-                    }
+                }
+                val quiet=quietSince?.let{cam.time-it>=370*MS}==true
+                if(cam.time>=settleUntil && (quiet || jogging)){
+                    postHome=false
+                    sway.clear()
+                    // Start from the measured tilt, never the pre-home target.
+                    filter.reset(Angles(-wrap(origin.yaw),pu))
+                    tiltRate.reset();pitchWatch.reset();vertical.reset()
                 }
             }
             // Separate optical progress from a stalled relative joint.
             // Both must have moved recently before a recovery request.
             val lensStep=body+panMove
+            lastOpticalRate=if(validPair)lensStep*1e9/elapsed else .0
             if(!validPair){
                 opticalRun=.0;recentSweep=null;recentJointMotion=null
             }else{
@@ -310,7 +365,7 @@ internal class Follower {
                     lensStep*opticalRun<=0 -> lensStep
                     else -> opticalRun+lensStep
                 }
-                if(abs(opticalRun)>=18)recentSweep=cam.time
+                if(abs(opticalRun)>=18){recentSweep=cam.time;sweepDirection=sign(opticalRun)}
             }
             val rate=if(mount && !waitHeading && elapsed in 42*MS..235*MS)body*1e9/elapsed else .0
             // Only consecutive, consistent counter-rotation counts as lag.
@@ -377,20 +432,24 @@ internal class Follower {
                 // earbuds report an older heading. Smaller glances stay live.
                 val nearEdge=abs(head.right)>=min(38.0,response.panLimit/horizontalGain)
                 if(blendAt==null && nearEdge && stableYawSince==null)awaitingYaw=true
-                if(abs(head.right)>100 || (delta!=null && delta>12+elapsed*1.8e-7)){
+                if(abs(head.right)>CHEST_YAW_PLAUSIBLE || (delta!=null && delta>12+elapsed*1.8e-7)){
                     awaitingYaw=true;stableYawSince=null
                     blendAt=null
                 }else if(awaitingYaw && priorStamp!=null && headAt>priorStamp &&
                     elapsed in 42*MS..235*MS && now-headAt<95*MS && !holdHead &&
-                    !waitHeading && abs(head.right)<=90 && delta!=null && delta<=5+elapsed*1.0e-7){
+                    !waitHeading && abs(head.right)<=CHEST_YAW_PLAUSIBLE && delta!=null && delta<=5+elapsed*1.0e-7){
                     // A large residual after a turn may be delayed yaw.
                     // Confirm it briefly instead of snapping to the edge.
                     val stable=stableYawSince?:cam.time.also{stableYawSince=it}
                     if(!nearEdge || cam.time-stable>=220*MS)awaitingYaw=false
                 }else stableYawSince=null
             }
+            // A consistently delayed but centered pair may start the blend.
+            // Keep the stricter cutoff for crossings, movement and native home.
+            val centeredPair=validPair && abs(rate)<20 && abs(panPos)<=5 &&
+                abs(panPos-panMove)<=5 && abs(panMove)<=1 && now-headAt<95*MS
             if(sweepAt!=null && !postHome && blendAt==null && !checkingPan && !awaitingYaw && mount && !waitHeading && !holdHead &&
-                elapsed in 42*MS..235*MS && now-cam.time<=75*MS &&
+                elapsed in 42*MS..235*MS && (now-cam.time<=75*MS || (centeredPair && now-cam.time<=110*MS)) &&
                 cam.time-sweepAt>=100*MS && abs(rate)<160 &&
                 (abs(panPos)<=8 || panPos*(panPos-panMove)<=0))
                 blendAt=max(cam.time,sweepAt+120*MS)
@@ -436,15 +495,32 @@ internal class Follower {
         val check=checkingPanAt
         if(check!=null){
             if(!mount || waitHeading || cam.feedbackEpoch!=last.feedbackEpoch ||
-                now-check>=480*MS || now-cam.time>=175*MS || now-headAt>=95*MS){
+                now-check>=(if(checkingOvershoot)650 else 480)*MS || now-cam.time>=175*MS || now-headAt>=95*MS){
                 panFault="unverified";return stop(words.panUnexpected)
             }
             if(elapsed>0){
-                if(elapsed !in 36*MS..175*MS || panMove*checkDirection>2.0){
+                // A small step of the chest can enlarge the joint reading
+                // while the lens itself has already slowed below 1 degree.
+                val braking=checkingOvershoot && checkReports==0 && abs(panPos)<=55 &&
+                    panMove*checkDirection<=2.5 && abs(panMove+(bodyPan?:.0))<=1 &&
+                    abs(lastOpticalRate)<abs(previousOpticalRate)*.65
+                val newTurn=yieldingPan && abs(bodyPan?:.0)>8 && abs(lastOpticalRate)<180 &&
+                    panMove*bodyPan!!<0 && abs(panMove)>6 && now-headAt<95*MS
+                val slowing=abs(panPos)<58 && panMove*checkDirection in 0.0..8.0 &&
+                    abs(bodyPan?:.0)<=2 && lastOpticalRate*checkDirection>0 &&
+                    lastOpticalRate*checkDirection<previousOpticalRate*checkDirection*.85 &&
+                    recentSweep?.let{cam.time-it in 0..600*MS}==true
+                if(elapsed !in 36*MS..175*MS || (panMove*checkDirection>2.0 && !braking && !slowing && !newTurn)){
                     panFault="continued reverse";return stop(words.panUnexpected)
                 }
-                if(++checkReports>=2 && cam.time-check>=140*MS &&
-                    panMove*checkDirection<=.5){
+                if(newTurn){
+                    checkingPanAt=null
+                    yawWatch.reset()
+                    bodyPriorityAt=cam.time
+                    blendAt=null
+                }else if(++checkReports>=2 && cam.time-check>=140*MS &&
+                    (panMove*checkDirection<=.5 || (abs(panMove)<1.6 && abs(lastOpticalRate)<15 &&
+                        abs(lastOpticalRate)<abs(previousOpticalRate)))){
                     checkingPanAt=null
                     yawWatch.reset();panSwing.reset();panRate.reset()
                 }
@@ -488,7 +564,20 @@ internal class Follower {
             val coast=if(tilt && chest).78 else response.coast
             return abs(error)>if(old==1024)engage else coast
         }
-        val coastPan=chest && ((postHome && abs(panPos)<=5) ||
+        // A rapid spin can consume the entire optical speed budget. Stop
+        // asking for extra motion while lens and handle are rotating together.
+        // Require earlier joint travel and two fresh, same-direction reports.
+        if(elapsed>0){
+            val saturated=mount && !waitHeading && !holdHead && elapsed in 60*MS..140*MS &&
+                abs(lastOpticalRate)>=155 && abs(previousOpticalRate)>=155 &&
+                previousOpticalRate*lastOpticalRate>0 && lastOpticalRate*yawError>0 &&
+                abs(panMove)<2 && recentSweep==cam.time && abs(bodyPan?:.0)>=elapsed*1.55e-7 &&
+                (saturatedAt!=null || (recentJointMotion?.let{cam.time-it in 0..1800*MS}==true && abs(panMove)>=.2))
+            if(!saturated)saturatedAt=null
+            else if(saturatedAt==null)saturatedAt=cam.time
+        }
+        val speedLimited=saturatedAt?.let{now-it in 0..1600*MS}==true
+        val coastPan=chest && (skippedSweepAt==cam.time || speedLimited || (postHome && abs(panPos)<=5) ||
             (!centeringChest && now<yawTurnUntil && abs(smoothed.right)<2.1 && abs(panPos)<20) ||
             panSwing.closing(yawError,now))
         val coastTilt=holdHead || postHome || chest && ((now<tiltTurnUntil && abs(smoothed.up)<1.15 && abs(tiltPos)<12) ||
@@ -520,7 +609,12 @@ internal class Follower {
                 fast,chest,yieldingPan || panSwing.unwinding(now),panIn)){
             // Never keep applying the failed stick direction. A fresh
             // camera-confirmed sweep can recover once via native home.
-            if(mount && !waitHeading && !holdHead && !rescueUsed && yawWatch.timedOut(now) &&
+            val outwardMomentum=elapsed in 70*MS..140*MS && abs(panPos)>=40 &&
+                panPos*panMove>0 && abs(panMove)>2 && lastCommand.yaw==1024 &&
+                lastOpticalRate*sweepDirection>10 && previousOpticalRate*sweepDirection>10 &&
+                recentSweep?.let{cam.time-it in 0..750*MS}==true && abs(bodyPan?:.0)<4
+            if(mount && !waitHeading && !holdHead && !rescueUsed &&
+                (yawWatch.timedOut(now) || (outwardMomentum && abs(lastOpticalRate)>abs(previousOpticalRate))) &&
                 now-cam.time<=110*MS && now-headAt<95*MS &&
                 recentSweep?.let{cam.time-it in 0..1350*MS}==true &&
                 recentJointMotion?.let{cam.time-it in 0..350*MS}==true &&
@@ -529,7 +623,7 @@ internal class Follower {
                 lastCommand=Stick.ZERO
                 if(abs(panPos)<=5){
                     // Already physically centered. Remove the stale demand.
-                    postHome=true;quietSince=null;settleUntil=now+600*MS;bodyPriorityAt=cam.time;blendAt=null
+                    postHome=true;sway.clear();quietSince=null;settleUntil=now+600*MS;bodyPriorityAt=cam.time;blendAt=null
                     awaitingYaw=true;stableYawSince=null
                     target=target.copy(right=forward)
                     filter.reset(smoothed.copy(right=forward))
@@ -548,14 +642,25 @@ internal class Follower {
             val sweepAt=lastSweep
             // A fast native unwind can overshoot forward just as the
             // wearer reverses. This exception allows no motor drive.
-            if(!mount || sweepAt==null || cam.time-sweepAt !in 0..950*MS ||
-                !wasUnwinding || elapsed !in 42*MS..175*MS || abs(panMove)<2 ||
-                panMove*yawError>=0 || abs(panMove+(bodyPan?:.0))>3+elapsed*2.1e-7 ||
+            // After a dropped report, the joint may pass a held glance.
+            // Check optical velocity even while the stick is neutral.
+            val decelerating=recentSweep?.let{cam.time-it in 0..800*MS}==true &&
+                !holdHead && !waitHeading && elapsed in 70*MS..130*MS &&
+                abs(bodyPan?:.0)<4 && abs(panPos) in 8.0..58.0 &&
+                lastOpticalRate*sweepDirection>2 && previousOpticalRate*sweepDirection>10 &&
+                (lastOpticalRate*sweepDirection<previousOpticalRate*sweepDirection*.90 ||
+                    (lastCommand.yaw==1024 && abs(lastOpticalRate)<45)) &&
+                abs(panMove)<15
+            val unwind=sweepAt!=null && cam.time-sweepAt in 0..950*MS && wasUnwinding &&
+                abs(panMove)>=2 && panMove*yawError<0
+            if(!mount || !(unwind || decelerating) || elapsed !in 42*MS..175*MS ||
+                abs(panMove+(bodyPan?:.0))>3+elapsed*2.1e-7 ||
                 now-cam.time>75*MS || now-headAt>=95*MS || cam.feedbackEpoch!=last.feedbackEpoch ||
                 yawWatch.timedOut(now)){
                 panFault=if(yawWatch.timedOut(now))"stall" else "reverse"
                 return stop(words.panUnexpected)
             }
+            checkingOvershoot=decelerating
             lastSweep=null;checkingPanAt=cam.time;checkReports=0;checkDirection=sign(panMove)
             bodyPriorityAt=cam.time;blendAt=null;requestChestHome=false
             target=target.copy(right=forward)
