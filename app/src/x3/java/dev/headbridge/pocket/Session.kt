@@ -30,6 +30,7 @@ internal class Session(val app:Application){
     private var lastPaint=0L
     private val follower=Follower()
     private val chest=ChestReference()
+    val angleHistory=AngleHistory()
     // Calibration axes are reusable. A time-paired neutral direction is
     // not transferable across two different camera or headset epochs.
     private var needsPairZero=false
@@ -227,6 +228,8 @@ internal class Session(val app:Application){
             if(chest.failed(System.nanoTime()))words.mountLost else words.mountWaiting
         active && follower.checkingPan ->
             if(words.english)"Checking pan return" else "正在核对水平回摆"
+        active && chest.returningForward ->
+            if(words.english)"Centering on new heading" else "转身回中 · 正在对齐新方向"
         active && follower.awaitingYaw ->
             if(words.english)"Following chest · Hold Recenter if facing forward" else "先跟胸口 · 若已朝前，长按回正只校水平"
         active && follower.centeringChest ->
@@ -383,7 +386,7 @@ internal class Session(val app:Application){
         recovery?.let{resumeWhenVerified(it);return}
         matchChest(motionPose,maxOf(now,System.nanoTime()))
         if(usesMount && chest.checkTurnYaw(chest.sampleTime?.let(stream::anglesAt),System.nanoTime(),
-                active && background && mountReady && stream.fresh(System.nanoTime()) &&
+                active && mountReady && stream.fresh(System.nanoTime()) &&
                     (!homing || home?.fromTurn==true))){
             android.util.Log.i("VelaSetup","Pocket yaw: compensated")
         }
@@ -393,6 +396,19 @@ internal class Session(val app:Application){
             invalidatePair()
             if(busy || homing)stop(words.mountLost)
             return
+        }
+        if(usesMount && motionPose!=null && mountReady && chest.sampleTime==motionPose.time){
+            val raw=stream.anglesAt(motionPose.time)
+            if(raw!=null)angleHistory.add(motionPose,raw,chest.delta,chest.tiltDelta,
+                chest.chestGaze(raw,motionPose.time,raw),shownTarget,
+                when{
+                    homing->"home"
+                    !active->"preview"
+                    chest.returningForward->"align"
+                    follower.checkingPan->"brake"
+                    follower.centeringChest->"center"
+                    else->"follow"
+                },stream.rotationAt(motionPose.time))
         }
         home?.let { attempt->
             val g=camera
@@ -472,7 +488,7 @@ internal class Session(val app:Application){
             val p=motionPose
             val stamp=stream.last?.time?:0L
             val sentAt=System.nanoTime()
-            val output=follower.tick(angle,stamp,p,sentAt,gain,usesMount && !mountReady)
+            val output=follower.tick(angle,stamp,p,sentAt,gain,usesMount && !mountReady,chest.returningForward)
             val basePose=origin
             if(active && p!=null && basePose!=null)stats?.update(sentAt,stamp,p.time,follower.smoothed,
                 Angles(p.yaw-basePose.yaw,wrap(basePose.pitch-p.pitch)),follower.waitingForSample,follower.recovering)
@@ -845,6 +861,7 @@ internal class Session(val app:Application){
         resetPreview()
         origin=base
         checkpoint=null;reconnectCount=0;recoveredCamera=0;lastControl=t
+        angleHistory.clear()
         stats=TrackingStats(t,response,gain,pitchPlus)
         report?.stage(words.trackingStarted)
         alert=""
@@ -880,6 +897,7 @@ internal class Session(val app:Application){
             }
             android.util.Log.i("VelaSetup","Stop: "+stopCode+
                 if(why==words.panUnexpected)" "+follower.panFault else "")
+            angleHistory.stop=stopCode+" "+follower.panFault
             stats?.end(System.nanoTime(),why)
             report?.stage(words.trackingStopped)
         }

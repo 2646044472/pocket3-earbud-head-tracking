@@ -84,7 +84,7 @@ class ContinuousMotionTest {
                         else->f.stop("home")
                     }
                 }
-                stick=f.tick(gaze,h*MS,p,now,1.2,mount.waiting)
+                stick=f.tick(gaze,h*MS,p,now,1.2,mount.waiting,mount.returningForward)
                 if(!f.active || mount.failed(now)){
                     if(++failed<=8)println("Failed $pattern $dir $hz $lag $phase t=$t pan=$pan tilt=$tilt "+f.state)
                     break

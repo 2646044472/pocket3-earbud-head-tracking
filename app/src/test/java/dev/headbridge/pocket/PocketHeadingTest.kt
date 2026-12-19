@@ -17,6 +17,45 @@ class PocketHeadingTest {
         for((j,v) in listOf(q.w,q.x,q.y,q.z).withIndex())b.putFloat(24+4*j,(sign*v).toFloat())
         return b.array()
     }
+    @Test fun newForwardAfterLargeHandleTurnsWithPartialOrStationaryHead(){
+        for(dir in listOf(-1,1))for(total in listOf(120,160,180))
+        for(headMode in listOf("still","partial","full","folded","leading")){
+            val c=ChestReference()
+            val ref=Rotation.IDENTITY
+            val f=Follower()
+            var changes=0
+            var finalHead=.0
+            for(i in 0..32){
+                val t=i*100*MS
+                val fraction=min(1.0,i/12.0)
+                val turn=dir*total*fraction
+                val joint=-dir*min(54.0,min(i*6.0,max(.0,(20-i)*7.0)))
+                val p=CameraPose(joint,12.0,t,lens=Angles(wrap(161.0+turn+joint),-12.0))
+                if(i==0)assertTrue(f.arm(p,t,false,Response.CHEST,p.forward(),true))
+                c.update(ref,p,t)
+                finalHead=when(headMode){
+                    "still"->.0
+                    "partial"->turn*.4
+                    "folded"->dir*45*sin(fraction*2*PI)
+                    "leading"->turn+dir*28*fraction
+                    else->turn
+                }
+                val head=Angles(wrap(finalHead),-10.0)
+                if(c.checkTurnYaw(head,t,true))changes++
+                val gaze=c.chestGaze(head,t,head)
+                f.tick(gaze,t,p,t,1.2,returnForward=c.returningForward)
+                assertTrue("$total $headMode $i "+f.state,f.active)
+                assertEquals(-13.2,f.target.up,.001)
+            }
+            val t=3200*MS
+            assertEquals("$dir $total $headMode",.0,f.target.right,.01)
+            val next=c.chestGaze(Angles(wrap(finalHead+22),.0),t,null)
+            assertEquals("$dir $total $headMode",22.0,next.right,.01)
+            assertEquals(.0,next.up,.01)
+            assertTrue(changes<=1)
+        }
+    }
+
     @Test fun pocketCompensationRequiresDistributedDeficitAndSettledCamera(){
         for(dir in listOf(-1,1))for(mode in listOf("bias","glance","delay","jump","disabled","offAxis","interrupted","held")){
             val c=ChestReference()

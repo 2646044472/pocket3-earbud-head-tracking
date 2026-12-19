@@ -1,6 +1,6 @@
-# Hardware guide · Vela 0.7.11
+# Hardware guide · Vela 0.7.12
 
-Pocket mode can compensate sustained yaw under-reporting after a fast sweep from a forward start. A deliberate head turn trailing the torso can look similar. The correction does not change the pitch reference.
+Chest mode can align yaw to the new forward direction after a sustained large handle sweep and a changing head offset. Holding a glance during the sweep may also redefine horizontal forward. The manual pitch reference remains intact. Up to two minutes of synchronized angles and quaternions are kept in memory for an explicit authorized ADB activity dump with the vela-angles argument.
 
 With chest compensation ready, face the same direction as the mount and hold Recenter to correct yaw only. A tap still resets both axes. Optional earbud angular velocity is compared with rotation changes for local diagnostics only.
 

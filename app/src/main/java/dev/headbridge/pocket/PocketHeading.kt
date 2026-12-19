@@ -126,6 +126,7 @@ internal class ChestReference {
     }
 
     // Only consume head samples paired to the same camera report.
+    val returningForward get()=turnBias.returning
     fun checkTurnYaw(matched:Angles?,now:Long,enabled:Boolean):Boolean{
         val p=previous
         if(!enabled || !aligned || waiting || fault || p==null || !p.valid(now)){
@@ -182,29 +183,30 @@ internal class ChestReference {
     }
 }
 
-/** A pocket-only heuristic, not an absolute heading measurement. Require a
- * forward start, distributed under-rotation during a coherent fast sweep
- * and a persistent trailing offset after both the handle and joint settle.
- * A static side glance or one discontinuous sample cannot qualify. */
+/** Handle rotation is independent of the earbud heading. Integrate
+ * consecutive wrapped handle steps, never the joint alone. Hold pan
+ * forward through a large sweep and capture one synchronized pair after
+ * the joint, handle and head settle. Pitch keeps its manual reference. */
 private class TurnBias {
     private var bias=.0
     private var stamp:Long?=null
     private var body=.0
     private var look=.0
     private var arc=.0
-    private var deficit=.0
     private var steps=0
-    private var fast=0
+    private var firstLook=.0
+    private var endLook=.0
+    private var varyingSteps=0
     private var quiet:Long?=null
     private var anchor=.0
     private var lastTurn=0L
     private var verifying=false
-
-    fun apply(value:Double)=if(verifying).0 else wrap(value-bias)
+    val returning get()=verifying
+    fun apply(value:Double)=wrap(value-bias)
     fun reset(){bias=.0;interrupt()}
     fun interrupt(){stamp=null;clear()}
     private fun clear(){
-        arc=.0;deficit=.0;steps=0;fast=0;quiet=null;verifying=false
+        arc=.0;steps=0;varyingSteps=0;quiet=null;verifying=false
     }
     fun observe(t:Long,heading:Double,joint:Double,raw:Double,up:Double):Boolean{
         val prev=stamp
@@ -213,36 +215,37 @@ private class TurnBias {
         val prior=look
         val turn=wrap(heading-body)
         stamp=t;body=heading;look=y
-        if(prev==null || t-prev !in 42*MS..230*MS || abs(up)>55 ||
+        if(prev==null || t-prev !in 42*MS..235*MS || abs(up)>70 ||
             !y.isFinite() || !up.isFinite() || !turn.isFinite() || abs(turn)>4.5+(t-prev)*5.4e-7){
             clear();return false
         }
         val rate=abs(turn)*1e9/(t-prev)
-        if(rate>=80){
-            if(arc*turn<0 || quiet!=null)clear()
-            if(arc==.0 && abs(prior)>12)return false
-            val missed=-wrap(y-prior)*sign(turn)
-            if(missed>abs(turn)*.65+3 || missed< -8){clear();return false}
-            arc+=turn;lastTurn=t
-            if(rate>=155)fast++
-            if(missed>=1.5){deficit+=missed;steps++}
+        if(rate>=35 && abs(turn)>=2.0){
+            if(arc*turn<0 && abs(turn)>5)clear()
+            if(steps==0)firstLook=prior
+            if(abs(wrap(y-prior))>=1.0)varyingSteps++
+            arc+=turn;steps++;lastTurn=t;endLook=y;quiet=null
+            if(steps>=3 && abs(arc)>=95 && abs(wrap(endLook-firstLook))>=12 &&
+                varyingSteps>=2)verifying=true
             return false
         }
-        if(arc==.0)return false
-        val trailing=-y*sign(arc)
-        if(t-lastTurn>1800*MS || abs(arc)<110 || fast<3 || steps<3 ||
-            trailing !in 32.0..65.0 || abs(deficit-trailing)>12 || abs(raw)>70){
+        if(steps==0)return false
+        if(t-lastTurn>2200*MS || (!verifying && t-lastTurn>240*MS)){
             clear();return false
         }
-        verifying=abs(joint)<=8
-        if(rate>40 || !verifying || abs(wrap(y-prior))>4){
+        if(!verifying)return false
+        // Head caught up, or user started a new glance after the turn.
+        if(abs(y)<5 || (abs(wrap(y-endLook))>18 && abs(y)>abs(endLook)+12)){
+            clear();return false
+        }
+        if(abs(joint)>8 || abs(wrap(y-prior))>4){
             quiet=null;return false
         }
         val start=quiet
         if(start==null || abs(wrap(y-anchor))>4){
             quiet=t;anchor=y;return false
         }
-        if(t-start<450*MS)return false
+        if(t-start<350*MS)return false
         bias=raw;look=.0;clear()
         return true
     }

@@ -66,6 +66,7 @@ internal class X3Stream(private var saved:X3Axes?=null) {
     val last get()=head.last
     val reference get()=easyZero?:head.baseline
     val centered get()=reference!=null
+    fun rotationAt(at:Long)=head.at(at)
     fun anglesAt(at:Long):Angles? {
         val ref=reference?:return null
         val q=head.at(at)?:return null

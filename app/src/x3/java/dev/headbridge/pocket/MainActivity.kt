@@ -17,6 +17,13 @@ import kotlin.math.*
 class MainActivity:Activity(){
     private val view by lazy{Surface(this)}
     private lateinit var s:Session
+    override fun dump(prefix:String,fd:java.io.FileDescriptor?,writer:java.io.PrintWriter,args:Array<out String>?){
+        if(args?.contains("vela-angles")==true && ::s.isInitialized){
+            writer.print(s.angleHistory.report())
+            return
+        }
+        super.dump(prefix,fd,writer,args)
+    }
     private val handler=Handler(Looper.getMainLooper())
     private var afterPermission:(()->Unit)?=null
     private var deniedPermission:(()->Unit)?=null

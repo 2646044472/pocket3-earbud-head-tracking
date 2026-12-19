@@ -132,7 +132,7 @@ internal class Follower {
         return Stick.ZERO
     }
 
-    fun tick(head: Angles?, headAt: Long, cam: CameraPose?, now: Long, gain: Double, waitHeading:Boolean=false): Stick {
+    fun tick(head: Angles?, headAt: Long, cam: CameraPose?, now: Long, gain: Double, waitHeading:Boolean=false,returnForward:Boolean=false): Stick {
         requestChestHome=false
         val origin=zero ?: return Stick.ZERO
         if (now-lastTick !in 0..LEASE) return stop(words.controlStalled)
@@ -346,6 +346,10 @@ internal class Follower {
         val gazeTarget=followTarget(if(holdHead)Angles(.0,.0) else head,gain,yawOnly,response,boostTilt,origin)
         val blend=blendAt
         if(blend!=null && now-blend>=260*MS){bodyPriorityAt=null;blendAt=null;awaitingYaw=false}
+        if(chest && returnForward){
+            bodyPriorityAt=cam.time
+            blendAt=null
+        }
         val returning=bodyPriorityAt!=null
         val forward=-wrap(origin.yaw)
         target=if(returning){
@@ -390,8 +394,26 @@ internal class Follower {
              (panSlowing && abs(panPos)>5 && abs(yawError)>8))
         val tiltIn=mount && sweep && abs(tiltPos)>=12 && tiltPos*upError<0 &&
             (yieldingTilt || tiltSwing.decelerating(now))
+        // A camera-confirmed large sweep can park the joint at the
+        // short end even when the head reports little or no movement.
+        // Ask for one native return before treating the lag as opposition.
+        // Session enforces cooldown, releases the stick lease, and checks
+        // actual center before rearming. Never retry a jam or a stale pose.
+        val lagging=returnForward && mount && !waitHeading && !checkingPan &&
+            now-cam.time<=75*MS && now-headAt<95*MS && elapsed in 42*MS..235*MS &&
+            cam.feedbackEpoch==last.feedbackEpoch && abs(panPos)>=32 &&
+            panPos*(bodyPan?:.0)<0 && abs(bodyPan?:.0)>=4 &&
+            (yieldingPan || (abs(panMove)<1 && panPos in 52.0..63.0)) &&
+            !yawWatch.timedOutWhileDriving(now)
+        if(lagging)requestChestHome=true
         if (!checkingPan && !yawWatch.ok(yawError,yr,panMove,now,cam.time,!coastPan && needs(yawError,lastCommand.yaw),
                 fast,chest,yieldingPan || panSwing.unwinding(now),panIn)){
+            if(lagging && !yawWatch.timedOut(now)){
+                // Stay neutral if native return is unavailable. A subsequent
+                // stationary report still runs the regular stall checks.
+                lastCommand=Stick.ZERO
+                return Stick.ZERO
+            }
             val sweepAt=lastSweep
             // A fast native unwind can overshoot forward just as the
             // wearer reverses. This exception allows no motor drive.
@@ -527,6 +549,7 @@ internal class Follower {
             direction=0;recent=0;brakingUntil=0L;lastDemand=0L;coastFrame=-1L;coastAt=-1L
             brake=false;opposedAt=0L;hold=0
         }
+        fun timedOutWhileDriving(now:Long)=direction!=0 && timedOut(now)
         fun timedOut(now:Long)=now-start>=1500*MS
         private var replies=0
         private var lastFrame=0L
