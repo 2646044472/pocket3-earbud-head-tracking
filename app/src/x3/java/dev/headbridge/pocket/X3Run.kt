@@ -113,8 +113,15 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
         val gap=pose.time-latest
         latest=pose.time
         val prev=anchor
-        if(prev==null || gap>230*MS || kotlin.math.abs(pose.yaw-prev.yaw)>1.25 ||
-            kotlin.math.abs(wrap(pose.pitch-prev.pitch))>1.25){
+        // Running can keep a centered joint moving. With a native ACK,
+        // accept a cluster around physical forward, never a single crossing.
+        val movingCenter=fromTurn && accepted && prev!=null &&
+            kotlin.math.abs(prev.pitch)<=10 && kotlin.math.abs(pose.pitch)<=10 &&
+            kotlin.math.abs(pose.yaw-prev.yaw)<=8 &&
+            kotlin.math.abs(pose.pitch-prev.pitch)<=8
+        if(prev==null || gap>230*MS || (!movingCenter &&
+            (kotlin.math.abs(pose.yaw-prev.yaw)>1.25 ||
+             kotlin.math.abs(wrap(pose.pitch-prev.pitch))>1.25))){
             anchor=pose;count=1
             return State.WAIT
         }

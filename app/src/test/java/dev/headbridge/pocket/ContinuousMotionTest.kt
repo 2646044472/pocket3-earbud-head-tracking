@@ -1,0 +1,106 @@
+package dev.headbridge.pocket
+
+import kotlin.math.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class ContinuousMotionTest {
+    @Test fun runningWithRepeatedTurns(){
+        var failed=0
+        var homes=0
+        var worst=.0
+        for(pattern in 0..3)for(dir in listOf(-1,1))
+        for(hz in listOf(2.6,3.1,3.5))for(lag in listOf(20,70))for(phase in 0..3){
+            val mount=ChestReference()
+            val f=Follower()
+            var p=CameraPose(.0,.0,0,lens=Angles(170.0,.0))
+            val ref=Rotation.IDENTITY
+            mount.update(ref,p,0)
+            assertTrue(f.arm(p,0,false,Response.CHEST,boost=true))
+            var pan=.0
+            var tilt=.0
+            var previous=Angles(.0,.0)
+            var panLag=.0
+            var tiltLag=.0
+            var stick=Stick.ZERO
+            var lastHome=-3000
+            var home:HomeWindow?=null
+            fun ramp(t:Int,d:Int)=(1-cos(PI*(t.toDouble()/d).coerceIn(.0,1.0)))*.5
+            fun body(t:Int):Angles{
+                val u=(t-500).coerceIn(0,6000)
+                val angle=when(pattern){
+                    3->80*ramp(u,1300)-135*ramp(u-2000,1450)+55*ramp(u-4600,900)
+                    1->u*.18 // three full turns
+                    2->180*ramp(u%2000,680)-180*ramp(u%2000-1000,680)
+                    else->.0
+                }
+                val step=2*PI*hz*t/1000+phase
+                val bounce=ramp(t,400)-ramp(t-6600,400)
+                return Angles(angle*dir+bounce*2*sin(step*.5),bounce*3*sin(step))
+            }
+            fun head(t:Int):Angles{
+                val b=body(t)
+                val neck=if(pattern==3)dir*(28*ramp(t-300,480)-58*ramp(t-1800,650)+
+                    50*ramp(t-4500,500)+.35*sin(t*.025)) else dir*20.0*ramp(t-300,450)
+                return (Rotation.fromAngles(b.right,b.up)*Rotation.fromAngles(neck,6.0)).angles()
+            }
+            // Independent camera, command and head clocks. Native home
+            // is a synthetic joint return, not a firmware timing claim.
+            for(t in 20..11000 step 20){
+                val now=t*MS
+                val b=body(t)
+                val homeDrive=home!=null && t-lastHome>=80
+                val dy=b.right-previous.right
+                val du=b.up-previous.up
+                fun native(l:Double)=(l/.22).coerceIn(-168.0,168.0)
+                panLag+=dy
+                tiltLag+=du
+                fun step(x:Double,cmd:Int,move:Double,l:Double):Double{
+                    val velocity=if(homeDrive)(-x*14).coerceIn(-270.0,270.0)
+                        else ((cmd-1024)*.30+native(l)).coerceIn(-180.0,180.0)
+                    return x+velocity*.02-move
+                }
+                pan=step(pan,stick.yaw,dy,panLag).coerceIn(-150.0,57.0)
+                tilt=step(tilt,stick.pitch,du,tiltLag)
+                panLag-=native(panLag)*.02
+                tiltLag-=native(tiltLag)*.02
+                previous=b
+                if(t%100==0 && !(pattern==3 && t in listOf(1400,3800,8200)))p=CameraPose(pan,-tilt,now,lens=Angles(wrap(170+b.right+pan),b.up+tilt))
+                mount.update(ref,p,now)
+                val h=max(0,t-lag)
+                val gaze=mount.chestGaze(head(h),h*MS,null)
+                val attempt=home
+                if(attempt!=null){
+                    when(attempt.poll(now,(lastHome+80)*MS,p,true,(lastHome+40)*MS)){
+                        HomeWindow.State.WAIT->continue
+                        HomeWindow.State.READY->{
+                            assertTrue(f.arm(p,now,false,Response.CHEST,p.forward(),true))
+                            panLag=-pan;tiltLag=-tilt
+                            home=null
+                            continue
+                        }
+                        else->f.stop("home")
+                    }
+                }
+                stick=f.tick(gaze,h*MS,p,now,1.2,mount.waiting)
+                if(!f.active || mount.failed(now)){
+                    if(++failed<=8)println("Failed $pattern $dir $hz $lag $phase t=$t pan=$pan tilt=$tilt "+f.state)
+                    break
+                }
+                if(f.requestChestHome && t-lastHome>=2000){
+                    assertTrue("false home",pattern==1 || pattern==2)
+                    homes++
+                    lastHome=t
+                    home=HomeWindow(now,p.feedbackEpoch)
+                    stick=Stick.ZERO
+                }
+                if(t>=10500)worst=max(worst,max(abs(pan-dir*24.0),abs(tilt-7.92)))
+            }
+            assertNull("incomplete return",home)
+        }
+        println("Continuous failed=$failed homes=$homes worst=$worst")
+        assertEquals(0,failed)
+        assertTrue(homes>0)
+        assertTrue(worst<3)
+    }
+}

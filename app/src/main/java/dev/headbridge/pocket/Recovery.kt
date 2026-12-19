@@ -18,6 +18,13 @@ internal class LinkRetries {
         if(now-since>=30_000){attempts=0;wifiUsed=false}
     }
     fun interrupted(){stableAt=null}
+    // Reserve the next attempt before scheduling. A replacement socket
+    // may fail immediately, inside the retry interval of its predecessor.
+    fun reserveSocket(now:Long):Long?{
+        val slot=maxOf(now,next)
+        if(!socket(slot))return null
+        return slot-now+300L
+    }
     fun socket(now:Long):Boolean {
         interrupted()
         if(!proven || closed || attempts>=2 || now<next)return false

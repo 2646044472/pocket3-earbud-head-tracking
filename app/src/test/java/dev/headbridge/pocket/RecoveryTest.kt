@@ -91,6 +91,16 @@ class RecoveryTest {
         assertFalse(canVerifyLateTick(160*MS,1,1,false))
     }
 
+    @Test fun earlySocketFailureWaitsForReservedRetryWithoutAnExtraPrompt(){
+        val r=LinkRetries()
+        assertNull(r.reserveSocket(10))
+        r.healthy(500)
+        assertEquals(300L,r.reserveSocket(1000))
+        assertEquals(750L,r.reserveSocket(1350))
+        assertNull(r.reserveSocket(1900))
+        r.close()
+        assertNull(r.reserveSocket(5000))
+    }
     @Test fun initialFailuresNeverPresentAnExtraWifiPrompt(){
         val r=LinkRetries()
         assertFalse(r.wifi());assertFalse(r.socket(500))

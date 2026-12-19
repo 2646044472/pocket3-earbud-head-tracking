@@ -1,4 +1,4 @@
-# Hardware guide · Vela 0.7.9
+# Hardware guide · Vela 0.7.10
 
 Keep the gimbal clear. During active chest tracking, a confirmed rapid turn approaching the travel edge can request native lens recenter. This can move the camera abruptly. Head and handle references are retained, and resumption requires measured center feedback.
 

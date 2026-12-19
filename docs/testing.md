@@ -1,5 +1,7 @@
 # Testing without devices
 
+ContinuousMotionTest covers 192 synthetic runs at 1.20 gain with running, three consecutive spins, alternating half turns, and sightseeing with missing reports. The modeled native return tests controller transitions only. Actual firmware timing, radio reliability and footage quality need hardware checks.
+
 The controller simulations exercise the stick path with compound head and chest rotations. They do not simulate DJI firmware executing a native recenter. A separate test checks both edge triggers, rejects a stationary offset despite acknowledgment, and verifies the feedback epoch and measured center. Native return timing still needs hardware validation.
 
 Repeated handle turns temporarily prioritize calibrated chest heading over lateral gaze. In 0.7.9 the controller waits for a fresh report of deceleration and a joint within 8 degrees of forward or crossing forward before blending back to live gaze over 260 ms. Extreme relative pitch suspends gaze input until two fresh normal samples arrive, with an 800 ms timeout. A second 432-case simulation at 1.20 gain and boosted tilt checks the same rapid half-turns.

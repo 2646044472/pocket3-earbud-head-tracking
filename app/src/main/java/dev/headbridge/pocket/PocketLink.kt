@@ -75,6 +75,11 @@ internal class PocketLink(
     fun start(device:BluetoothDevice) {
         status(words.pairingStart)
         later {
+            if(runCatching{context.getSystemService(WifiManager::class.java).isWifiEnabled}.getOrNull()==false){
+                fail(if(words.english)"Turn on Wi-Fi and reconnect Pocket 3."
+                    else "手机 Wi-Fi 已关闭，请打开后重连 Pocket 3")
+                return@later
+            }
             bt=GattClient(context,this).also { it.connect(device) }
             later(45000){ if (!paired) fail(words.pairingExpired) }
         }
@@ -223,10 +228,11 @@ internal class PocketLink(
     }
     private fun restartSocket(network:Network,link:Gimbal,message:String){
         if(gimbal!==link || network!=currentNetwork)return
-        if(!retries.socket(android.os.SystemClock.elapsedRealtime())){fail(message);return}
+        val delay=retries.reserveSocket(android.os.SystemClock.elapsedRealtime())
+        if(delay==null){fail(message);return}
         val serial=networkSerial
         detach()
-        later(300){
+        later(delay){
             if(serial==networkSerial && currentNetwork==network && gimbal==null)
                 openLink(network,false,quick=message!=words.noLink)
         }

@@ -260,7 +260,7 @@ internal class Follower {
             requestChestHome=centeringChest && priorCounter && yieldingPan &&
                 priorPanRate*rate>0 && abs(rate)>90 && panMove*panPos>0 &&
                 (panPos in 52.0..63.0 || panPos in -126.0..-92.0) &&
-                elapsed in 42*MS..235*MS && now-cam.time<=75*MS && now-headAt<=65*MS &&
+                elapsed in 42*MS..235*MS && now-cam.time<=75*MS && now-headAt<95*MS &&
                 cam.feedbackEpoch==last.feedbackEpoch
             priorPanRate=if(elapsed<=158*MS)rate else .0
             val u=cam.handleUp
@@ -397,7 +397,12 @@ internal class Follower {
             val slowing=witnessed && budget>0 && stamp-until in 1..300*MS &&
                 priorSpeed*travel>0 && abs(priorSpeed)>12 &&
                 abs(travel)<abs(priorSpeed)*.94*dt*1e-9
-            if((stamp>until && !slowing) || body*direction< -1.5)reset()
+            // A footfall can reverse handle velocity briefly while the
+            // lens is still unwinding a long sweep. Only keep the existing
+            // budget on a measured return, never extend it on that bounce.
+            val bounce=witnessed && budget>15 && travel*direction>3 &&
+                abs(body)<=3 && abs(body+travel)<=3+dt*1.8e-7
+            if((stamp>until && !slowing) || (body*direction< -1.5 && !bounce))reset()
             if(counter && abs(body)>=.8 && abs(travel)>.6){
                 if(direction*body<0)reset()
                 direction=sign(body)
