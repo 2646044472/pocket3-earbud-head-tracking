@@ -197,6 +197,7 @@ private class TurnBias {
     private var firstLook=.0
     private var endLook=.0
     private var varyingSteps=0
+    private var lastChangeArc=.0
     private var quiet:Long?=null
     private var anchor=.0
     private var lastTurn=0L
@@ -206,7 +207,7 @@ private class TurnBias {
     fun reset(){bias=.0;interrupt()}
     fun interrupt(){stamp=null;clear()}
     private fun clear(){
-        arc=.0;steps=0;varyingSteps=0;quiet=null;verifying=false
+        arc=.0;steps=0;varyingSteps=0;lastChangeArc=.0;quiet=null;verifying=false
     }
     fun observe(t:Long,heading:Double,joint:Double,raw:Double,up:Double):Boolean{
         val prev=stamp
@@ -220,12 +221,20 @@ private class TurnBias {
             clear();return false
         }
         val rate=abs(turn)*1e9/(t-prev)
-        if(rate>=35 && abs(turn)>=2.0){
+        // Once a sweep is established, count slower steps as the handle
+        // decelerates. A 35 deg/s cutoff used to discard the last part of
+        // a 100-degree turn before the camera could establish forward.
+        val continuing=steps>=3 && abs(arc)>=32 && arc*turn>0 && rate>=15 && abs(turn)>=1
+        if(continuing || rate>=35 && abs(turn)>=2.0){
             if(arc*turn<0 && abs(turn)>5)clear()
             if(steps==0)firstLook=prior
             if(abs(wrap(y-prior))>=1.0)varyingSteps++
+            if(abs(wrap(y-prior))>=2.0)lastChangeArc=arc+turn
             arc+=turn;steps++;lastTurn=t;endLook=y;quiet=null
-            if(steps>=3 && abs(arc)>=95 && abs(wrap(endLook-firstLook))>=12 &&
+            // A small deliberate glance made at the start of a long
+            // sweep can stay constant for an entire subsequent quarter turn.
+            if(abs(y)<24 && abs(arc-lastChangeArc)>95)verifying=false
+            else if(steps>=3 && abs(arc)>=95 && abs(wrap(endLook-firstLook))>=12 &&
                 varyingSteps>=2)verifying=true
             return false
         }

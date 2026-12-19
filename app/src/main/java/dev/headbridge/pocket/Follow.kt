@@ -15,7 +15,7 @@ internal fun tiltGain(gain:Double,mode:Response,boost:Boolean)=
  * avoid a +180/-180 snap. Preserve gaze inside the usable framing window. */
 internal fun followTarget(head:Angles,gain:Double,yawOnly:Boolean,mode:Response=Response.NORMAL,
                           boost:Boolean=false,base:CameraPose?=null):Angles {
-    val u=if(mode==Response.CHEST)((abs(head.right)-110.0)/60.0).coerceIn(0.0,1.0) else .0
+    val u=if(mode==Response.CHEST)((abs(head.right)-70.0)/54.0).coerceIn(0.0,1.0) else .0
     val pan=mode.panLimit*(1-u*u*(3-2*u))
     val tilt=mode.tiltLimit
     val right=(head.right*gain).coerceIn(-pan,pan)
@@ -78,6 +78,9 @@ internal class Follower {
     private var invalidTiltAt:Long?=null
     private var firstGoodHead:Long?=null
     val centeringChest get()=active && bodyPriorityAt!=null && blendAt==null
+    // Accumulated handle travel while stabilization carries the joint
+    // the other way. Independent of X3 magnitude, gain and yaw wrapping.
+    private var counterArc=.0
     private var priorPanRate=.0
     private var yieldingPan=false
     private var yieldingTilt=false
@@ -105,7 +108,7 @@ internal class Follower {
         awaitingYaw=afterTurn && mode==Response.CHEST
         lastLookStamp=null;stableYawSince=null
         bodyPriorityAt=if(awaitingYaw)now else null
-        priorPanRate=.0;yieldingPan=false
+        counterArc=.0;priorPanRate=.0;yieldingPan=false
         yieldingTilt=false
         coastSince=null;usedCoast=false
         yawTurnUntil=0L;tiltTurnUntil=0L
@@ -258,17 +261,30 @@ internal class Follower {
             yieldingPan=counter(body,panMove,head.right,lastLook?.right,true,
                 panPos in 54.0..63.0 && panMove>0 && yieldingPan)
             val rate=if(mount && !waitHeading && elapsed in 42*MS..235*MS)body*1e9/elapsed else .0
-            // A single fast stabilized sweep or two consistent handle steps.
-            // Refresh during repeated turns, never from a duplicate packet.
-            // Project one 10 Hz report ahead only after two fresh reports
-            // agree on handle direction and opposing joint movement.
+            // Only consecutive, consistent counter-rotation counts as lag.
+            counterArc=when {
+                !yieldingPan || abs(rate)<18 || cam.feedbackEpoch!=last.feedbackEpoch -> .0
+                counterArc*body<=0 -> body
+                else -> counterArc+body
+            }
+            // A gradual turn can run out of travel below the fast-turn
+            // threshold. A moving lens confirms lag rather than obstruction.
+            val opticalStep=body+panMove
+            val sustained=abs(counterArc)>=42 && priorCounter && yieldingPan &&
+                panMove*panPos>0 && panPos*body<0 && abs(panPos)>=30 &&
+                abs(panPos-head.right*gain)>=24 && abs(rate) in 18.0..90.0 &&
+                elapsed in 42*MS..158*MS && now-cam.time<=75*MS && now-headAt<95*MS
+            val returningLate=sustained && opticalStep*body>0 && abs(opticalStep)>=.6 &&
+                (panPos in 39.0..63.0 || panPos in -126.0..-39.0) &&
+                !yawWatch.timedOutWhileDriving(now)
+            // Project at most one 10 Hz report ahead.
             val outward=priorCounter && yieldingPan && priorPanRate*sign(rate)>=65 &&
                 abs(rate)>=65 && panMove*panPos>0 && elapsed in 42*MS..158*MS
             val projected=if(outward)panPos+panMove*(100.0*MS/elapsed) else panPos
             // A held side glance can already be near the edge. Only interrupt it if the joint is falling behind.
             val approaching=outward && (projected>=40 || projected<=-65) &&
                 (abs(panPos-head.right*gain)>=20 || projected>=52 || projected<=-92)
-            if(approaching || abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
+            if(sustained || approaching || abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
                 (yieldingPan && abs(rate)>=220))){
                 if(yieldingPan && priorCounter && priorPanRate*rate>0 && !checkingPan)
                     lastSweep=cam.time
@@ -309,8 +325,8 @@ internal class Follower {
             // Ask for native return while still moving toward the limit,
             // never as a retry on a stationary, obstructed or failed axis.
             requestChestHome=!checkingPan && centeringChest && priorCounter && yieldingPan &&
-                priorPanRate*rate>0 && (abs(rate)>90 || approaching) && panMove*panPos>0 &&
-                (panPos in 52.0..63.0 || panPos in -126.0..-92.0 ||
+                priorPanRate*rate>0 && (abs(rate)>90 || approaching || returningLate) && panMove*panPos>0 &&
+                (returningLate || panPos in 52.0..63.0 || panPos in -126.0..-92.0 ||
                     (approaching && ((panPos in 36.0..52.0 && projected>=52) ||
                         (panPos in -92.0..-70.0 && projected<=-92)))) &&
                 elapsed in 42*MS..235*MS && now-cam.time<=75*MS && now-headAt<95*MS &&
@@ -354,7 +370,7 @@ internal class Follower {
             }
         }
         val gazeTarget=followTarget(if(holdHead)Angles(.0,.0) else head,gain,yawOnly,response,boostTilt,origin)
-        if(blendAt?.let{now-it>=260*MS}==true){bodyPriorityAt=null;blendAt=null;awaitingYaw=false}
+        if(blendAt?.let{now-it>=190*MS}==true){bodyPriorityAt=null;blendAt=null;awaitingYaw=false}
         if(chest && returnForward){
             bodyPriorityAt=cam.time
             blendAt=null
@@ -363,7 +379,7 @@ internal class Follower {
         val returning=bodyPriorityAt!=null
         val forward=-wrap(origin.yaw)
         target=if(returning){
-            val u=if(blend==null).0 else ((now-blend)/(260.0*MS)).coerceIn(.0,1.0)
+            val u=if(blend==null).0 else ((now-blend)/(190.0*MS)).coerceIn(.0,1.0)
             gazeTarget.copy(right=forward+(gazeTarget.right-forward)*u*u*(3-2*u))
         }else gazeTarget
         val fast=response.fast
@@ -379,7 +395,7 @@ internal class Follower {
             filter.reset(smoothed.copy(right=forward))
             panRate.reset()
         }
-        filter.update(target,dt,response,headAt)
+        filter.update(target,dt,response,headAt,fastPan=chest && !returning && now>=yawTurnUntil)
         val yawLead=if(fast)panRate.extra(target.right,headAt,now,smoothed.right-yr) else 0.0
         val tiltLead=if(fast)tiltRate.extra(target.up,headAt,now,smoothed.up-pu) else 0.0
         val yawError=horizontal.reduce(smoothed.right-yr,fast)
@@ -449,8 +465,12 @@ internal class Follower {
             val limit=if(tilt)response.tiltLimit else response.panLimit
             if(chest && abs(pos)>=limit && pos*error>0)return 1024
             val extra=if(fast)4.4*max(0.0,abs(error)-4.0) else 0.0
+            // Bring up speed on confirmed, substantial gaze changes only.
+            // Keep the same braking, slew, command and edge limits.
+            val catchUp=if(chest && !tilt && lead>0 && !returning && now>=yawTurnUntil && now-cam.time<110*MS)
+                min(28.0,2.4*max(.0,abs(error)-7)) else .0
             val lift=if(tilt && chest)min(12.0,max(.0,abs(error)-2)*1.25) else .0
-            val desired=(sign(error)*(31+7.0*(abs(error)-response.coast)+extra+lead+lift)
+            val desired=(sign(error)*(31+7.0*(abs(error)-response.coast)+extra+lead+lift+catchUp)
                 .coerceAtMost(min(cap,response.cap).toDouble())).roundToInt()
             if ((old-1024)*desired<0) return 1024
             val next=(1024+desired).coerceIn(old-maxChange,old+maxChange)

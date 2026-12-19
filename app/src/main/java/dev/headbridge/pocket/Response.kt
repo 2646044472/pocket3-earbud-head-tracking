@@ -33,7 +33,7 @@ internal class TargetFilter {
     private var previous=Angles(0.0,0.0)
     private var stamp:Long?=null
     fun reset(initial:Angles=Angles(0.0,0.0)){value=initial;previous=value;stamp=null}
-    fun update(want:Angles,dt:Double,mode:Response,at:Long?=null):Angles{
+    fun update(want:Angles,dt:Double,mode:Response,at:Long?=null,fastPan:Boolean=false):Angles{
         if(mode==Response.CHEST && at!=null && stamp==at)return value
         stamp=at
         fun smooth(old:Double,next:Double,last:Double,tilt:Boolean=false):Double{
@@ -51,7 +51,8 @@ internal class TargetFilter {
             val near=if(nod).105 else mode.near
             val x=((abs(e)-.45)/width).coerceIn(0.0,1.0)
             val mix=x*x*(3-2*x)
-            val tau=near+(mode.far-near)*mix
+            val quick=fastPan && !tilt && prior>=1.3 && abs(delta)>4
+            val tau=(near+(mode.far-near)*mix)*if(quick).65 else 1.0
             return old+e*(1-exp(-dt.coerceIn(0.0,.19)/tau))
         }
         value=Angles(smooth(value.right,want.right,previous.right),smooth(value.up,want.up,previous.up,true))

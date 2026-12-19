@@ -129,6 +129,19 @@ class TravelTest {
         }
     }
 
+    @Test fun confirmedChestPanRespondsSoonerWithoutAmplifyingImpactOrNod(){
+        val base=TargetFilter()
+        val fast=TargetFilter()
+        for(i in 1..2){
+            val target=Angles(24.0,-12.0)
+            val before=base.update(target,.032,Response.CHEST,i*32*MS)
+            val after=fast.update(target,.032,Response.CHEST,i*32*MS,fastPan=true)
+            assertEquals(before.up,after.up,.0001)
+            if(i==1)assertEquals(before,after)
+            else assertTrue(after.right>before.right+1.0 && after.right<=target.right)
+        }
+    }
+
     @Test fun chestQuietsJitterButTracksSustainedInput(){
         val f=Follower()
         f.arm(CameraPose(.0,.0,0),0,false,Response.CHEST)

@@ -17,6 +17,27 @@ class PocketHeadingTest {
         for((j,v) in listOf(q.w,q.x,q.y,q.z).withIndex())b.putFloat(24+4*j,(sign*v).toFloat())
         return b.array()
     }
+    @Test fun deceleratingTurnUsesPocketAcrossWrapWithoutChangingPitch(){
+        for(dir in listOf(-1,1)){
+            val c=ChestReference()
+            var corrections=0
+            for(i in 0..41){
+                val t=i*100*MS
+                val body=dir*(min(i,13)*6.0+(i-13).coerceIn(0,12)*2.5)
+                val joint=-dir*min(i*4.0,max(.0,(27-i)*4.0))
+                val pose=CameraPose(joint,.0,t,lens=Angles(wrap(173+body+joint),.0))
+                c.update(Rotation.IDENTITY,pose,t)
+                val neck=if(i>=38)dir*22.0 else .0
+                val h=Angles(wrap(body*.6+neck),-16.0)
+                if(c.checkTurnYaw(h,t,true))corrections++
+                val gaze=c.chestGaze(h,t,h)
+                if(i>=35)assertEquals(neck,gaze.right,.01)
+                assertEquals(-16.0,gaze.up,.01)
+            }
+            assertEquals(1,corrections)
+        }
+    }
+
     @Test fun newForwardAfterLargeHandleTurnsWithPartialOrStationaryHead(){
         for(dir in listOf(-1,1))for(total in listOf(120,160,180))
         for(headMode in listOf("still","partial","full","folded","leading")){

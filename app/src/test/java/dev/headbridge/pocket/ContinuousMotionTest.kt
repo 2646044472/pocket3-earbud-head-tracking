@@ -9,7 +9,7 @@ class ContinuousMotionTest {
         var failed=0
         var homes=0
         var worst=.0
-        for(pattern in 0..3)for(dir in listOf(-1,1))
+        for(pattern in 0..4)for(dir in listOf(-1,1))
         for(hz in listOf(2.6,3.1,3.5))for(lag in listOf(20,70))for(phase in 0..3){
             val mount=ChestReference()
             val f=Follower()
@@ -30,13 +30,15 @@ class ContinuousMotionTest {
                 val u=(t-500).coerceIn(0,6000)
                 val angle=when(pattern){
                     3->80*ramp(u,1300)-135*ramp(u-2000,1450)+55*ramp(u-4600,900)
+                    4->u*.14 // running turns with repeated jumps
                     1->u*.18 // three full turns
                     2->180*ramp(u%2000,680)-180*ramp(u%2000-1000,680)
                     else->.0
                 }
                 val step=2*PI*hz*t/1000+phase
                 val bounce=ramp(t,400)-ramp(t-6600,400)
-                return Angles(angle*dir+bounce*2*sin(step*.5),bounce*3*sin(step))
+                val jump=if(pattern==4)8.0*sin(PI*(u%1000).coerceAtMost(440)/440) else .0
+                return Angles(angle*dir+bounce*2*sin(step*.5),bounce*(3*sin(step)+jump))
             }
             fun head(t:Int):Angles{
                 val b=body(t)
@@ -69,7 +71,7 @@ class ContinuousMotionTest {
                 mount.update(ref,p,now)
                 val h=max(0,t-lag)
                 val alignedHead=if(h*MS>=p.time)head((p.time/MS).toInt()) else null
-                assertFalse("unexpected correction",mount.checkTurnYaw(alignedHead,now,true))
+                assertFalse("unexpected correction $pattern $dir $lag $phase $t",mount.checkTurnYaw(alignedHead,now,true))
                 val gaze=mount.chestGaze(head(h),h*MS,null)
                 val attempt=home
                 if(attempt!=null){
@@ -86,11 +88,11 @@ class ContinuousMotionTest {
                 }
                 stick=f.tick(gaze,h*MS,p,now,1.2,mount.waiting,mount.returningForward)
                 if(!f.active || mount.failed(now)){
-                    if(++failed<=8)println("Failed $pattern $dir $hz $lag $phase t=$t pan=$pan tilt=$tilt "+f.state)
+                    if(++failed<=8)println("Failed $pattern $dir $hz $lag $phase t=$t pan=$pan tilt=$tilt fault="+f.panFault+" "+f.state)
                     break
                 }
                 if(f.requestChestHome && t-lastHome>=2000){
-                    assertTrue("false home",pattern==1 || pattern==2)
+                    assertTrue("false home",pattern==1 || pattern==2 || pattern==4)
                     homes++
                     lastHome=t
                     home=HomeWindow(now,p.feedbackEpoch)

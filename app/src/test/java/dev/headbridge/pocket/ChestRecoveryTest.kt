@@ -132,6 +132,65 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun nativeHomeWaitsWithoutRearmingDuringRepeatedSpins(){
+        for(dir in listOf(-1,1)){
+            val home=HomeWindow(0,0)
+            for(i in 1..65){
+                val ms=i*100L
+                val p=pose(ms,if(i<=62)-dir*13.0 else .0,.0,dir*min(i,62)*18.0)
+                val state=home.poll(ms*MS,80*MS,p,true,40*MS)
+                assertEquals(if(i==65)HomeWindow.State.READY else HomeWindow.State.WAIT,state)
+            }
+        }
+        val stationary=HomeWindow(0,0)
+        for(i in 1..43){
+            val ms=i*100L
+            val state=stationary.poll(ms*MS,80*MS,pose(ms,13.0,.0),true,40*MS)
+            assertEquals(if(i==43)HomeWindow.State.FAILED else HomeWindow.State.WAIT,state)
+        }
+    }
+
+    @Test fun impossibleNeckAngleDoesNotAimAtTheStop(){
+        for(dir in listOf(-1,1)){
+            val base=pose(0,.0,.0)
+            for(y in 124..180){
+                val target=followTarget(Angles(dir*y.toDouble(),-15.0),1.2,false,Response.CHEST,false,base)
+                assertEquals(.0,target.right,.001)
+                assertEquals(-18.0,target.up,.001)
+            }
+            assertEquals(dir*36.0,followTarget(Angles(dir*30.0,.0),1.2,false,Response.CHEST).right,.001)
+        }
+    }
+
+    @Test fun slowingHandleWithOpticalLagRequestsReturnBeforeTheWatchdog(){
+        // Rounded 10 Hz trace: joint opens while the optical axis begins
+        // following the handle, then the handle slows to under 30 deg/s.
+        val body=listOf(0,3,7,10,15,21,29,35,43,48,54,60,65,69,74,79,82,86,90,93,96,99,101)
+        val joint=listOf(-21,-18,-15,-12,-7,-1,7,13,21,26,32,37,40,42,44,47,48,49,51,52,52,53,53)
+        for(dir in listOf(-1,1)){
+            val f=Follower()
+            val start=pose(0,dir*joint.first().toDouble(),.0,170.0)
+            assertTrue(f.arm(start,0,false,Response.CHEST,start.forward()))
+            var requested=false
+            for(i in 1..body.lastIndex){
+                val p=pose(i*100L,dir*joint[i].toDouble(),.0,170-dir*body[i].toDouble())
+                repeat(3){tick->
+                    if(!requested){
+                        val now=p.time+tick*33*MS
+                        f.tick(Angles(-dir*30.0,.0),now,p,now,1.2)
+                        assertTrue("frame $i "+f.state,f.active)
+                        if(f.requestChestHome){
+                            assertTrue(f.centeringChest)
+                            assertTrue(i<=18)
+                            requested=true
+                        }
+                    }
+                }
+            }
+            assertTrue(requested)
+        }
+    }
+
     @Test fun moderateTurnWithPersistentLagCentersBeforeTheShortEnd(){
         val f=Follower()
         assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST))

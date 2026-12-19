@@ -89,12 +89,34 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
     private var latest=0L
     private var count=0
     private var confirmed=false
+    private var priorTurnPose:CameraPose?=null
+    private var movingSteps=0
+    private var settleUntil=0L
     fun poll(now:Long,ack:Long,pose:CameraPose?,healthy:Boolean,sent:Long=0L):State {
         val dt=now-pressed
-        if(ack<0 || dt !in 0..4200*MS || pose?.jam==true)return State.FAILED
+        if(ack<0 || dt<0 || pose?.jam==true || (dt>4200*MS && (now>settleUntil || ack<=pressed)))return State.FAILED
         if(fromTurn){
             if(!healthy || pose==null || !pose.valid(now) || pose.feedbackEpoch!=turnEpoch ||
                 pose.handleYaw?.isFinite()!=true || pose.handleUp?.isFinite()!=true)return State.FAILED
+            // During continuous turning, native stabilization can trail by
+            // more than 8 degrees. Allow time to settle, with stick released.
+            // This never widens the center test or issues another home.
+            val prevTurn=priorTurnPose
+            if(prevTurn==null || pose.time>prevTurn.time){
+                priorTurnPose=pose
+                if(prevTurn!=null){
+                    val span=pose.time-prevTurn.time
+                    val turn=wrap(pose.handleYaw!!-prevTurn.handleYaw!!)
+                    val offset=wrap(pose.yaw)
+                    val moving=span in 42*MS..158*MS && now-pose.time<=145*MS &&
+                        sent>0 && sent>=pressed && sent-pressed<=250*MS && ack in sent..now &&
+                        pose.time>ack && pose.inChestRange() && kotlin.math.abs(offset)<=20 &&
+                        kotlin.math.abs(turn) in (span*8e-8)..(span*5.4e-7) &&
+                        turn*offset<0 && kotlin.math.abs(wrap(pose.yaw-prevTurn.yaw))<=6
+                    movingSteps=if(moving)movingSteps+1 else 0
+                    if(movingSteps>=3)settleUntil=minOf(pressed+12000*MS,pose.time+1200*MS)
+                }
+            }
             // An ACK or a motionless off-axis joint alone cannot authorize
             // automatic resumption. Do not adopt a new origin on timeout.
             if(sent<=0 || sent<pressed || sent-pressed>250*MS || pose.time<=sent ||
