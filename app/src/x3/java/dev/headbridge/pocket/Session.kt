@@ -143,9 +143,8 @@ internal class Session(val app:Application){
         private set
     var pitchPlus=prefs.getBoolean("velaPitchPlus",true)
         private set
-    private val previousPan=prefs.getFloat("velaPanGain",(gainFor(Response.CHEST)+.05).toFloat())
-    var chestPan=prefs.getFloat("velaPanGain17",(previousPan+.05f).coerceAtMost(1.30f))
-        .takeIf{it in .3f..1.30f}?.let{kotlin.math.round(it.toDouble()*20)/20}?:1.0
+    var chestPan=prefs.getFloat("velaPanGain18",1.50f)
+        .takeIf{it in .3f..1.80f}?.let{kotlin.math.round(it.toDouble()*20)/20}?:1.50
         private set
     val horizontalGain get()=panGain(gain,response,chestPan)
     val verticalGain get()=tiltGain(gain,response,pitchPlus)
@@ -797,12 +796,12 @@ internal class Session(val app:Application){
     fun configure(g:Double,r:Response,horizontal:Boolean,vertical:Boolean,bg:Boolean,boost:Boolean=pitchPlus,pan:Double=chestPan) {
         if(busy || !g.isFinite())return
         if(response!=r)chest.reset()
-        if(r==Response.CHEST && pan.isFinite())chestPan=pan.coerceIn(.3,1.30)
+        if(r==Response.CHEST && pan.isFinite())chestPan=pan.coerceIn(.3,1.80)
         pitchPlus=boost
         gain=g.coerceIn(.3,1.2);response=r;reverseYaw=horizontal;reversePitch=vertical;background=bg
         prefs.edit().putFloat(if(r==Response.CHEST)"velaChestGain" else "velaGain",gain.toFloat()).putBoolean("x3ReverseYaw",reverseYaw)
             .putBoolean("x3ReversePitch",reversePitch).putString("velaProfile",r.name)
-            .putBoolean("background",bg).putFloat("velaPanGain17",chestPan.toFloat()).putBoolean("velaPitchPlus",pitchPlus).apply()
+            .putBoolean("background",bg).putFloat("velaPanGain18",chestPan.toFloat()).putBoolean("velaPitchPlus",pitchPlus).apply()
         alert=""
         resetPreview()
         wake()

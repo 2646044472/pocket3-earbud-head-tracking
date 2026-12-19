@@ -1,4 +1,4 @@
-# Hardware guide · Vela 0.7.17
+# Hardware guide · Vela 0.7.18
 
 The handle is the chest reference. A sustained slower sweep with measured optical lag can also request native return. Automatic return has a ten-second deadline with the stick released. At most two retries, at least three seconds apart, require measured inward motion. After a verified home, wait at least 600 ms for the handle to settle. A small, stable lateral glance may be interpreted as forward. Re-entry still requires measured center. Horizontal target travel tapers between 70 and 124 degrees of relative yaw.
 

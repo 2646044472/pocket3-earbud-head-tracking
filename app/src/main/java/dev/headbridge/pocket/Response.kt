@@ -10,7 +10,7 @@ internal enum class Response(val near:Double,val far:Double,
     CINEMA(.188,.087,1.42,1.01,116,880,3.40),
     NORMAL(.124,.050,1.20,.86,144,1180,2.70),
     DIRECT(.078,.016,1.08,.78,280,2500,1.85),
-    CHEST(.136,.016,1.28,.88,280,2500,4.60);
+    CHEST(.136,.016,1.28,.88,360,2500,4.60);
 
     val fast get()=this==DIRECT || this==CHEST
     val panLimit get()=when(this){CHEST->43.0;DIRECT->60.0;else->30.0}

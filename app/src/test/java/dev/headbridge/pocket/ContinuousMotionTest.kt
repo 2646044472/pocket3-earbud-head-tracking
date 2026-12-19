@@ -9,7 +9,7 @@ class ContinuousMotionTest {
         var failed=0
         var homes=0
         var worst=.0
-        for(panGain in listOf(1.2,1.25,1.30))for(pattern in 0..4)for(dir in listOf(-1,1))
+        for(panGain in listOf(1.2,1.25,1.30,1.50,1.80))for(pattern in 0..4)for(dir in listOf(-1,1))
         for(hz in listOf(2.6,3.1,3.5))for(lag in listOf(20,70))for(phase in 0..3){
             val mount=ChestReference()
             val f=Follower()

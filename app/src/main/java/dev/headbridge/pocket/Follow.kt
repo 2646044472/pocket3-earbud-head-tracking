@@ -3,13 +3,13 @@ package dev.headbridge.pocket
 import kotlin.math.*
 
 internal data class Stick(val pitch: Int = 1024, val yaw: Int = 1024) {
-    init { require(pitch in 784..1264 && yaw in 744..1304) }
+    init { require(pitch in 784..1264 && yaw in 664..1384) }
     companion object { val ZERO = Stick() }
     fun payload() = byteArrayOf(pitch.toByte(),(pitch shr 8).toByte(),0,0,yaw.toByte(),(yaw shr 8).toByte(),0,0x80.toByte(),0x22,0)
 }
 
 internal fun panGain(gain:Double,mode:Response,chestPan:Double)=
-    if(mode==Response.CHEST && chestPan in .3..1.30)chestPan else gain
+    if(mode==Response.CHEST && chestPan in .3..1.80)chestPan else gain
 
 internal fun tiltGain(gain:Double,mode:Response,boost:Boolean)=
     if(mode==Response.CHEST && boost)gain*1.10 else gain
@@ -579,6 +579,12 @@ internal class Follower {
             !fast->150
             chest && panPos*yawError>0 && abs(panPos)>10 ->
                 horizontal.outwardCap(panPos,response.panLimit,now-cam.time,235)
+            // Larger commands only while crossing FROM the opposite side
+            // toward center with measured clearance. Never widen travel.
+            sweep && horizontalGain>1.30 && mount && !returning && !waitHeading &&
+                !checkingPan && !holdHead && now>=yawTurnUntil &&
+                abs(panPos) in 6.0..43.0 && panPos*(smoothed.right+wrap(origin.yaw))<0 &&
+                abs(yawError)>31 && abs(head.right)>=16 ->360
             sweep && abs(yawError)>27 && (panPos*yawError<0 || abs(panPos)<24)->280
             else->235
         }

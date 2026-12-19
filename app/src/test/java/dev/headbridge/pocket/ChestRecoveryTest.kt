@@ -169,6 +169,26 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun widerChestPanIncreasesCrossingSpeedAndReleasesAtEdge(){
+        for(dir in listOf(-1,1))for(gain in listOf(1.30,1.50,1.80)){
+            val start=pose(0,-dir*29.0,.0)
+            val f=Follower()
+            assertTrue(f.arm(start,0,false,Response.CHEST,start.forward()))
+            val aim=followTarget(Angles(dir*20.0,10.0),1.2,false,Response.CHEST,true,chestPan=gain)
+            assertEquals(dir*20.0*gain,aim.right,.001)
+            assertEquals(13.2,aim.up,.001)
+            var cmd=Stick.ZERO
+            for(i in 1..9){
+                val t=i*33*MS
+                cmd=f.tick(Angles(dir*34.0,.0),t,start.copy(time=t),t,1.2,chestPan=gain)
+                assertTrue(f.active)
+            }
+            assertEquals(if(gain>1.30)360 else 280,dir*(cmd.yaw-1024))
+            assertEquals(dir*43.0,f.target.right,.001)
+            assertEquals(1024,cmd.guardChest(pose(300,dir*43.0,.0),300*MS).yaw)
+        }
+    }
+
     @Test fun widerPanKeepsPitchAndMechanicalWindow(){
         for(dir in listOf(-1,1))for(mode in Response.entries){
             val h=Angles(20.0*dir,15.0)

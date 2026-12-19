@@ -730,7 +730,7 @@ class MainActivity:Activity(){
         val edits=mutableMapOf<Boolean,Int>()
         var pitchSwitch:Switch?=null
         val horizontalBar=SeekBar(this@MainActivity).apply{
-            max=20
+            max=30
             progress=(initialPan*20).roundToInt()-6
             contentDescription=tr("水平倍率","Pan gain")
         }
@@ -742,7 +742,7 @@ class MainActivity:Activity(){
             add(panScale,WRAP)
         }
         val panLimits=row().apply{
-            add(label("0.30×",12,Ink.dim),WRAP);space();add(label("1.30×",12,Ink.dim),WRAP)
+            add(label("0.30×",12,Ink.dim),WRAP);space();add(label("1.80×",12,Ink.dim),WRAP)
         }
         val preview = label("", 14, Ink.paper)
         fun updatePanHint(v:Int){
