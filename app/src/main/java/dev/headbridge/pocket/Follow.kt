@@ -86,7 +86,9 @@ internal class Follower {
     private var postHome=false
     private var settleUntil=0L
     val settling get()=active && postHome
+    val waitingForHeading get()=settling || (active && centeringChest && awaitingYaw)
     private var quietSince:Long?=null
+    private var quietHeading=.0
     private var opticalRun=.0
     private var recentSweep:Long?=null
     private var recentJointMotion:Long?=null
@@ -278,11 +280,17 @@ internal class Follower {
             val validPair=mount && !waitHeading && elapsed in 42*MS..235*MS &&
                 cam.feedbackEpoch==last.feedbackEpoch && now-cam.time<=145*MS
             if(postHome){
-                if(!validPair || abs(body)>max(1.8,elapsed*1.8e-8)){
+                // Running can alternate +/- several degrees every report.
+                // Test the net heading change as well as the individual steps.
+                if(!validPair || abs(body)>max(4.5,elapsed*3.5e-8)){
                     quietSince=null
                 }else{
-                    val since=quietSince?:cam.time.also{quietSince=it}
-                    if(cam.time>=settleUntil && cam.time-since>=370*MS){
+                    val heading=cam.handleYaw!!
+                    if(quietSince==null || abs(wrap(heading-quietHeading))>5.0){
+                        quietSince=cam.time
+                        quietHeading=heading
+                    }
+                    if(cam.time>=settleUntil && cam.time-quietSince!!>=370*MS){
                         postHome=false
                         // Start from the measured tilt, never the pre-home target.
                         filter.reset(Angles(-wrap(origin.yaw),pu))
@@ -310,9 +318,10 @@ internal class Follower {
             // stop reporting outward travel between two 10 Hz reports.
             // Require witnessed optical catch-up on the preceding report,
             // never a static off-axis pose alone or a repeated retry.
+            val highGain=horizontalGain>=1.8
             val parkedAfterTurn=opticalCatch && priorCounter && !checkingPan && mount &&
-                !waitHeading && !holdHead && abs(counterArc)>=48 && counterArc*panPos<0 &&
-                abs(panPos) in 44.0..CHEST_MAX_PAN && abs(head.right)<=12 &&
+                !waitHeading && !holdHead && abs(counterArc)>=(if(highGain)40 else 48) && counterArc*panPos<0 &&
+                abs(panPos) in (if(highGain)36.0 else 44.0)..CHEST_MAX_PAN && abs(head.right)<=12 &&
                 abs(body)<=1.8 && abs(panMove)<=1 && elapsed in 42*MS..158*MS &&
                 cam.feedbackEpoch==last.feedbackEpoch && now-cam.time<=75*MS &&
                 now-headAt<95*MS && !yawWatch.timedOutWhileDriving(now)
@@ -325,22 +334,27 @@ internal class Follower {
             // threshold. A moving lens confirms lag rather than obstruction.
             val opticalStep=body+panMove
             opticalCatch=priorCounter && yieldingPan && opticalStep*body>0 &&
-                abs(opticalStep)>=.6 && abs(panPos)>=40 && panMove*panPos>0 &&
+                abs(opticalStep)>=.6 && abs(panPos)>=(if(highGain)34 else 40) && panMove*panPos>0 &&
                 elapsed in 42*MS..158*MS && now-cam.time<=75*MS && now-headAt<95*MS &&
                 !holdHead && !checkingPan
-            val sustained=abs(counterArc)>=42 && priorCounter && yieldingPan &&
+            val sustained=abs(counterArc)>=(if(highGain)36 else 42) && priorCounter && yieldingPan &&
                 panMove*panPos>0 && panPos*body<0 && abs(panPos)>=30 &&
                 abs(panPos-head.right*horizontalGain)>=24 && abs(rate) in 18.0..90.0 &&
                 elapsed in 42*MS..158*MS && now-cam.time<=75*MS && now-headAt<95*MS
             val returningLate=sustained && opticalStep*body>0 && abs(opticalStep)>=.6 &&
-                (panPos in 39.0..63.0 || panPos in -126.0..-39.0) &&
+                (panPos in 39.0..63.0 || panPos in -126.0..-39.0 ||
+                    (highGain && abs(panPos) in 32.0..39.0)) &&
                 !yawWatch.timedOutWhileDriving(now)
             // Project at most one 10 Hz report ahead.
             val outward=priorCounter && yieldingPan && priorPanRate*sign(rate)>=65 &&
                 abs(rate)>=65 && panMove*panPos>0 && elapsed in 42*MS..158*MS
             val projected=if(outward)panPos+panMove*(100.0*MS/elapsed) else panPos
             // A held side glance can already be near the edge. Only interrupt it if the joint is falling behind.
-            val approaching=outward && (projected>=40 || projected<=-65) &&
+            val early=highGain && outward && abs(rate)<=180 && abs(counterArc)>=36 &&
+                abs(panPos) in 32.0..60.0 && abs(projected)>=42 &&
+                abs(panPos-head.right*horizontalGain)>=24 && !postHome &&
+                !yawWatch.timedOutWhileDriving(now)
+            val approaching=early || outward && (projected>=40 || projected<=-65) &&
                 (abs(panPos-head.right*horizontalGain)>=20 || projected>=52 || projected<=-92)
             if(parkedAfterTurn || sustained || approaching || abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
                 (yieldingPan && abs(rate)>=220))){
@@ -384,7 +398,7 @@ internal class Follower {
             // never as a retry on a stationary, obstructed or failed axis.
             requestChestHome=!checkingPan && centeringChest && priorCounter && yieldingPan &&
                 priorPanRate*rate>0 && (abs(rate)>90 || approaching || returningLate) && panMove*panPos>0 &&
-                (returningLate || panPos in 52.0..63.0 || panPos in -126.0..-92.0 ||
+                (early || returningLate || panPos in 52.0..63.0 || panPos in -126.0..-92.0 ||
                     (approaching && ((panPos in 36.0..52.0 && projected>=52) ||
                         (panPos in -92.0..-70.0 && projected<=-92)))) &&
                 elapsed in 42*MS..235*MS && now-cam.time<=75*MS && now-headAt<95*MS &&

@@ -52,8 +52,9 @@ internal class ChestReference {
     fun verifiedHome(t:Long){
         homeAt=t;steadyHome=null;lastHomeSample=t
     }
-    // Only a verified automatic home may learn a small horizontal offset.
-    // Never sample a moving handle, an isolated frame or a held wide glance.
+    // After verified auto-home, keep ordinary side glances. An impossible
+    // residual can otherwise hold the follower at center indefinitely.
+    // Require longer paired evidence for that case and never change tilt.
     private fun checkHome(p:CameraPose,h:Angles):Boolean{
         val start=homeAt?:return false
         if(p.time<=lastHomeSample)return false
@@ -61,7 +62,8 @@ internal class ChestReference {
         lastHomeSample=p.time
         val residual=turnBias.apply(wrap(h.right-delta-yawCorrection))
         if(p.time-start>8000*MS){homeAt=null;return false}
-        if(gap>235*MS || abs(wrap(p.yaw))>5 || abs(residual)>12 || abs(h.up)>55 ||
+        val implausible=abs(residual)>100
+        if(gap>235*MS || abs(wrap(p.yaw))>5 || (!implausible && abs(residual)>12) || abs(h.up)>55 ||
             !residual.isFinite() || !h.up.isFinite()){
             steadyHome=null;return false
         }
@@ -70,7 +72,7 @@ internal class ChestReference {
             abs(wrap(residual-homeOffset))>2.5){
             steadyHome=p;homeOffset=residual;return false
         }
-        if(p.time-a.time<320*MS)return false
+        if(p.time-a.time<(if(implausible)750 else 320)*MS)return false
         homeAt=null;steadyHome=null
         if(abs(residual)<1.5)return false
         return alignYaw(h,p.time,h)

@@ -396,7 +396,7 @@ internal class Session(val app:Application){
         matchChest(motionPose,maxOf(now,System.nanoTime()))
         if(usesMount && chest.checkTurnYaw(chest.sampleTime?.let(stream::anglesAt),System.nanoTime(),
                 active && mountReady && stream.fresh(System.nanoTime()) &&
-                    (!homing || home?.fromTurn==true),follower.settling && !homing)){
+                    (!homing || home?.fromTurn==true),follower.waitingForHeading && !homing)){
             android.util.Log.i("VelaSetup","Pocket yaw: compensated")
         }
         if(usesMount && chest.failed(System.nanoTime())){

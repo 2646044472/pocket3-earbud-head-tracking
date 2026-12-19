@@ -513,6 +513,32 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun twoTimesReturnsEarlierOnlyForMeasuredLag(){
+        for(dir in listOf(-1,1))for(gain in listOf(1.3,2.0))for(glance in listOf(true,false)){
+            val f=Follower()
+            assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST))
+            for(i in 1..6){
+                val p=pose(i*100L,dir*i*5.5,.0,-dir*i*6.5)
+                f.tick(Angles(if(glance)dir*16.0 else .0,.0),p.time,p,p.time,2.0,chestPan=gain)
+                assertTrue(f.active)
+                assertEquals(i==6 && gain==2.0 && !glance,f.requestChestHome)
+            }
+        }
+    }
+    @Test fun walkingWobbleAfterHomeReleasesBothAxesAcrossWrap(){
+        val f=Follower()
+        val p=pose(0,.0,.0,179.0)
+        assertTrue(f.arm(p,0,false,Response.CHEST,afterTurn=true))
+        for(i in 1..14){
+            val cam=pose(i*100L,.0,.0,if(i%2==0)179.0 else -178.0)
+            f.tick(Angles(14.0,8.0),cam.time,cam,cam.time,2.0,chestPan=2.0)
+            assertTrue(f.active)
+        }
+        assertFalse(f.settling)
+        assertEquals(28.0,f.target.right,.001)
+        assertEquals(16.0,f.target.up,.001)
+    }
+
     @Test fun postHomeDoesNotDriveTiltAgainstNativeLevelLock(){
         val f=Follower()
         val p=pose(0,.0,.0)

@@ -17,6 +17,32 @@ class PocketHeadingTest {
         for((j,v) in listOf(q.w,q.x,q.y,q.z).withIndex())b.putFloat(24+4*j,(sign*v).toFloat())
         return b.array()
     }
+    @Test fun repeatedTurnDoesNotTrapImpossibleYawAfterVerifiedHome(){
+        for(verified in listOf(false,true))for(dir in listOf(-1,1)){
+            val c=ChestReference()
+            val f=Follower()
+            val base=CameraPose(.0,.0,0,lens=Angles(178.0,.0))
+            assertTrue(f.arm(base,0,false,Response.CHEST,afterTurn=true))
+            c.update(Rotation.IDENTITY,base,0)
+            if(verified)c.verifiedHome(0)
+            var corrections=0
+            for(i in 1..23){
+                val t=i*100*MS
+                val p=base.copy(time=t,pitch=12.0,lens=Angles(178.0,-12.0))
+                c.update(Rotation.IDENTITY,p,t)
+                val h=Angles(dir*(125.0+if(i>=17)14 else 0),-6.0)
+                if(c.checkTurnYaw(h,t,true,f.waitingForHeading))corrections++
+                val gaze=c.chestGaze(h,t,h)
+                f.tick(gaze,t,p,t,2.0,chestPan=2.0)
+                assertTrue(f.active)
+                assertEquals(-12.0,f.target.up,.001)
+                if(i<=8)assertEquals(0,corrections)
+            }
+            assertEquals(if(verified)1 else 0,corrections)
+            assertEquals(if(verified)dir*28.0 else .0,f.target.right,.001)
+        }
+    }
+
     @Test fun verifiedHomeUsesOnlySteadySmallOffsetsAndPreservesPitch(){
         for(side in listOf(9.0,-8.0,29.0)){
             val c=ChestReference()
