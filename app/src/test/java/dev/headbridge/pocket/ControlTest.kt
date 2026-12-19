@@ -84,7 +84,7 @@ class ControlTest {
                 6->c.copy(yaw=c.yaw+50);7->c.copy(pitch=Double.NaN);else->c
             }
             val t=now+if(k==8)200*MS else 35*MS
-            assertEquals(Stick.ZERO,f.tick(a,if(k==9)t-200*MS else t,next,t,if(k==10)2.0 else 1.0))
+            assertEquals(Stick.ZERO,f.tick(a,if(k==9)t-200*MS else t,next,t,if(k==10)2.01 else 1.0))
             assertFalse("case $k",f.active)
             assertEquals(Stick.ZERO,f.tick(Angles(30.0,5.0),t,c,t,1.0))
         }

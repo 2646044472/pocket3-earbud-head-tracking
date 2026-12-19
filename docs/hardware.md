@@ -1,4 +1,4 @@
-# Hardware guide · Vela 0.7.18
+# Hardware guide · Vela 0.7.19
 
 The handle is the chest reference. A sustained slower sweep with measured optical lag can also request native return. Automatic return has a ten-second deadline with the stick released. At most two retries, at least three seconds apart, require measured inward motion. After a verified home, wait at least 600 ms for the handle to settle. A small, stable lateral glance may be interpreted as forward. Re-entry still requires measured center. Horizontal target travel tapers between 70 and 124 degrees of relative yaw.
 
@@ -54,7 +54,7 @@ The default **Chest** profile subtracts estimated handle motion from earbud moti
 | Quick | ±60° | ±34° | X3 relative to its origin |
 | Natural and Smooth | ±30° | ±17° | X3 relative to its origin |
 
-Gain is adjustable from 0.30× to 1.20×. At the default 1.00× a 20° turn requests 20° pan. With the optional 10% tilt boost, a 20° nod requests 22° tilt. These are target angles. Physical travel, stabilization and latency can change the image. Pocket 3 pan travel is asymmetric. See [DJI specifications](https://www.dji.com/osmo-pocket-3/specs).
+Chest pan and tilt are independently adjustable from 0.30× to 2.00×. A 20° nod at 1.50× requests 30° of tilt. These are target angles. Physical travel, stabilization and latency can change the image. Pocket 3 pan travel is asymmetric. See [DJI specifications](https://www.dji.com/osmo-pocket-3/specs).
 
 Start with small movements on level ground. Check the green target against the gold feedback ring. Tap **Start tracking**, then confirm if prompted. Only lock the screen after tracking starts with **Pocket mode** and notifications enabled. In foreground-only mode leaving the app stops control. Use the camera's own record button for video.
 

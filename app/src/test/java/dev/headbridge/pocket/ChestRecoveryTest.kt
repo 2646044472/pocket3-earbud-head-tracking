@@ -174,9 +174,9 @@ class ChestRecoveryTest {
             val start=pose(0,-dir*29.0,.0)
             val f=Follower()
             assertTrue(f.arm(start,0,false,Response.CHEST,start.forward()))
-            val aim=followTarget(Angles(dir*20.0,10.0),1.2,false,Response.CHEST,true,chestPan=gain)
+            val aim=followTarget(Angles(dir*20.0,10.0),1.2,false,Response.CHEST,chestPan=gain)
             assertEquals(dir*20.0*gain,aim.right,.001)
-            assertEquals(13.2,aim.up,.001)
+            assertEquals(12.0,aim.up,.001)
             var cmd=Stick.ZERO
             for(i in 1..9){
                 val t=i*33*MS
@@ -193,16 +193,16 @@ class ChestRecoveryTest {
         for(dir in listOf(-1,1))for(mode in Response.entries){
             val h=Angles(20.0*dir,15.0)
             val expected=if(mode==Response.CHEST)25.0 else 24.0
-            val prior=followTarget(h,1.2,false,mode,true)
-            val next=followTarget(h,1.2,false,mode,true,chestPan=1.25)
+            val prior=followTarget(h,1.2,false,mode)
+            val next=followTarget(h,1.2,false,mode,chestPan=1.25)
             assertEquals(expected*dir,next.right,.001)
             assertEquals(prior.up,next.up,.001)
             val p=pose(0,.0,.0)
             val f=Follower()
-            assertTrue(f.arm(p,0,false,mode,boost=true))
+            assertTrue(f.arm(p,0,false,mode))
             f.tick(h,30*MS,p,30*MS,1.2,chestPan=1.25)
             assertEquals(next,f.target)
-            assertTrue(abs(followTarget(Angles(65.0*dir,.0),1.2,false,mode,true,chestPan=1.25).right)<=mode.panLimit)
+            assertTrue(abs(followTarget(Angles(65.0*dir,.0),1.2,false,mode,chestPan=1.25).right)<=mode.panLimit)
         }
     }
 
@@ -210,7 +210,7 @@ class ChestRecoveryTest {
         for(dir in listOf(-1,1)){
             val base=pose(0,.0,.0)
             for(y in 124..180){
-                val target=followTarget(Angles(dir*y.toDouble(),-15.0),1.2,false,Response.CHEST,false,base)
+                val target=followTarget(Angles(dir*y.toDouble(),-15.0),1.2,false,Response.CHEST,base)
                 assertEquals(.0,target.right,.001)
                 assertEquals(-18.0,target.up,.001)
             }
@@ -293,7 +293,7 @@ class ChestRecoveryTest {
     @Test fun waitForRealReturnThroughPitchSpikeAtMaxGain(){
         for(sign in listOf(-1,1)){
             val f=Follower()
-            assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST,boost=true))
+            assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST))
             val pan=listOf(0,16,32,48,56,54,48,42,36,30,24,16,6,2,0,0)
             for((i,j) in pan.withIndex()){
                 val t=i*100L
@@ -309,7 +309,7 @@ class ChestRecoveryTest {
                 }
             }
             assertEquals(-sign*30.0,f.target.right,.001)
-            assertEquals(7.92,f.target.up,.001)
+            assertEquals(7.2,f.target.up,.001)
         }
     }
 
@@ -516,7 +516,7 @@ class ChestRecoveryTest {
     @Test fun postHomeDoesNotDriveTiltAgainstNativeLevelLock(){
         val f=Follower()
         val p=pose(0,.0,.0)
-        assertTrue(f.arm(p,0,false,Response.CHEST,boost=true,afterTurn=true))
+        assertTrue(f.arm(p,0,false,Response.CHEST,afterTurn=true))
         for(i in 1..30){
             val ms=i*100L
             val lean=min(i,20)*.2
@@ -553,13 +553,13 @@ class ChestRecoveryTest {
             val f=Follower()
             val p=pose(0,.0,.0,179.0)
             val base=p.copy(pitch=4.0)
-            assertTrue(f.arm(p,0,false,Response.CHEST,base,true,afterTurn=true))
+            assertTrue(f.arm(p,0,false,Response.CHEST,base,afterTurn=true))
             val looks=listOf(-165,-125,-76,-30,22,23,23,23,23)
             for((i,look) in looks.withIndex()){
                 val t=(i+1)*100L
                 val cmd=f.tick(Angles(dir*look.toDouble(),-14.0),t*MS,p.copy(time=t*MS),t*MS,1.2)
                 assertTrue(f.active)
-                assertEquals(-18.48,f.target.up,.001)
+                assertEquals(-16.8,f.target.up,.001)
                 if(i<5){
                     assertEquals(.0,f.target.right,.001)
                     assertEquals(1024,cmd.yaw)
@@ -572,14 +572,14 @@ class ChestRecoveryTest {
     @Test fun halfTurnOvershootBrakesThenReturnsWithoutLosingPitch(){
         for(dir in listOf(-1,1))for(fault in listOf("none","jam","reverse","lost")){
             val f=Follower()
-            assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST,boost=true))
+            assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST))
             val joints=listOf(-10,-20,-32,-40,-43,-40,-24,-8,6,17,29,41,42,42,36,25,13,5,0,0,0,0,0)
             var inward=false
             for((i,x) in joints.withIndex()){
                 val t=(i+1)*100L
                 val joint=if(fault=="reverse" && i>=12)41+(i-11)*5 else x
                 val base=min(i+1,6)*30.0-if(i>=11)5.0 else .0
-                var cam=pose(t,dir*joint.toDouble(),7.92,dir*base)
+                var cam=pose(t,dir*joint.toDouble(),7.2,dir*base)
                 if(i==12 && fault=="jam")cam=cam.copy(jam=true)
                 if(i==12 && fault=="lost")cam=cam.copy(lens=null)
                 val cmd=f.tick(Angles(-dir*16.0,6.0),t*MS,cam,t*MS,1.2)
@@ -588,7 +588,7 @@ class ChestRecoveryTest {
                     assertTrue("unexpected stop $i "+f.state,fault!="none" && i>=12)
                     break
                 }
-                assertEquals(7.92,f.target.up,.001)
+                assertEquals(7.2,f.target.up,.001)
                 if(i==11)assertEquals(1024,cmd.yaw)
                 if(i in 13..16 && (cmd.yaw-1024)*dir<0)inward=true
             }
@@ -619,19 +619,34 @@ class ChestRecoveryTest {
         assertEquals(words.panUnexpected,f.state)
     }
 
-    @Test fun optionalPitchBoostPreservesPanAndBounds(){
-        for(g in listOf(.3,.8,1.0,1.2))for(d in listOf(-1,1)){
-            val head=Angles(20.0*d,20.0*d)
-            val chest=followTarget(head,g,false,Response.CHEST,true)
-            assertEquals(head.right*g,chest.right,.0001)
-            assertEquals(head.up*g*1.1,chest.up,.0001)
-            assertEquals(head.up*g,followTarget(head,g,false,Response.CHEST,false).up,.0001)
-            assertEquals(head.up*g,followTarget(head,g,false,Response.DIRECT,true).up,.0001)
-            assertEquals(.0,followTarget(head,g,true,Response.CHEST,true).up,.0001)
-            assertEquals(d*40.0,followTarget(Angles(.0,d*66.0),1.0,false,Response.CHEST,true).up,.0001)
+    @Test fun independentGainSlidersReachTwoWithoutExtraTilt(){
+        assertEquals(1.32,migratedTilt(1.2f,true),.0001)
+        assertEquals(1.2,migratedTilt(1.2f,false),.0001)
+        for(i in 30..200)assertEquals(i/100.0,savedGain(i/100f),.0001)
+        for(pan in listOf(.3,1.5,2.0))for(tilt in listOf(.3,1.32,2.0)){
             val f=Follower()
             val p=pose(0,.0,.0)
-            f.arm(p,0,false,Response.CHEST,boost=true)
+            assertTrue(f.arm(p,0,false,Response.CHEST))
+            f.tick(Angles(15.0,-15.0),30*MS,p,30*MS,tilt,chestPan=pan)
+            assertTrue(f.active)
+            assertEquals(pan*15,f.target.right,.001)
+            assertEquals(-tilt*15,f.target.up,.001)
+        }
+    }
+
+    @Test fun directPitchGainPreservesPanAndBounds(){
+        for(g in listOf(.3,.8,1.0,1.2))for(d in listOf(-1,1)){
+            val head=Angles(20.0*d,20.0*d)
+            val chest=followTarget(head,g,false,Response.CHEST)
+            assertEquals(head.right*g,chest.right,.0001)
+            assertEquals(head.up*g,chest.up,.0001)
+            assertEquals(head.up*g,followTarget(head,g,false,Response.CHEST).up,.0001)
+            assertEquals(head.up*g,followTarget(head,g,false,Response.DIRECT).up,.0001)
+            assertEquals(.0,followTarget(head,g,true,Response.CHEST).up,.0001)
+            assertEquals(d*40.0,followTarget(Angles(.0,d*66.0),1.0,false,Response.CHEST).up,.0001)
+            val f=Follower()
+            val p=pose(0,.0,.0)
+            f.arm(p,0,false,Response.CHEST)
             f.tick(head,35*MS,p,35*MS,g)
             assertEquals(chest,f.target)
         }

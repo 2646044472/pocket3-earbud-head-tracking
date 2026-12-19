@@ -720,7 +720,6 @@ class MainActivity:Activity(){
         reversePan: Boolean = s.reverseYaw,
         reverseTilt: Boolean = s.reversePitch,
         backgroundAllowed: Boolean = s.background,
-        pitchPlus: Boolean = s.pitchPlus,
         initialPan: Double = s.chestPan
     ):Unit=with(view){
         if(s.busy){toast(words.settingsBusy);return@with}
@@ -728,13 +727,12 @@ class MainActivity:Activity(){
         var mode=initialMode
         val bar=SeekBar(this@MainActivity)
         val edits=mutableMapOf<Boolean,Int>()
-        var pitchSwitch:Switch?=null
         val horizontalBar=SeekBar(this@MainActivity).apply{
-            max=30
-            progress=(initialPan*20).roundToInt()-6
+            max=170
+            progress=(initialPan*100).roundToInt()-30
             contentDescription=tr("水平倍率","Pan gain")
         }
-        fun panValue()=(horizontalBar.progress+6)/20.0
+        fun panValue()=(horizontalBar.progress+30)/100.0
         val panScale=label("",16,Ink.green,true)
         val gainLabel=label(words.gain,15,Ink.paper,true)
         val panTitle=row().apply{
@@ -742,13 +740,13 @@ class MainActivity:Activity(){
             add(panScale,WRAP)
         }
         val panLimits=row().apply{
-            add(label("0.30×",12,Ink.dim),WRAP);space();add(label("1.80×",12,Ink.dim),WRAP)
+            add(label("0.30×",12,Ink.dim),WRAP);space();add(label("2.00×",12,Ink.dim),WRAP)
         }
         val preview = label("", 14, Ink.paper)
         fun updatePanHint(v:Int){
             val steps=if(mode==Response.CHEST)horizontalBar.progress else v
             panScale.set(String.format(Locale.ROOT,"%.2f×",panValue()))
-            preview.set(String.format(Locale.ROOT,words.gainHint,steps+6))
+            preview.set(String.format(Locale.ROOT,words.gainHint,String.format(Locale.ROOT,"%.1f",(steps+30)/5.0)))
         }
         val buttons=ArrayList<TextView>()
         val info=label("",13,Ink.mid)
@@ -762,10 +760,9 @@ class MainActivity:Activity(){
             updatePanHint(bar.progress)
             for(view in listOf(panTitle,horizontalBar,panLimits))
                 view.visibility=if(mode==Response.CHEST)View.VISIBLE else View.GONE
-            val caption=if(mode==Response.CHEST)tr("俯仰基础倍率","Base tilt gain") else words.gain
+            val caption=if(mode==Response.CHEST)tr("俯仰倍率","Tilt gain") else words.gain
             gainLabel.set(caption)
             bar.contentDescription=caption
-            pitchSwitch?.visibility=if(mode==Response.CHEST)View.VISIBLE else View.GONE
             info.set(when(mode){
                 Response.CINEMA->words.smoothHint
                 Response.NORMAL->words.naturalHint
@@ -805,7 +802,7 @@ class MainActivity:Activity(){
                             val chest=p==Response.CHEST
                             if(chest!=(mode==Response.CHEST)){
                                 edits[!chest]=bar.progress
-                                bar.progress=edits[chest]?:((s.gainFor(p)-.3)/.05).roundToInt()
+                                bar.progress=edits[chest]?:((s.gainFor(p)-.3)*100).roundToInt()
                             }
                             mode=p;paint()
                         }
@@ -827,11 +824,11 @@ class MainActivity:Activity(){
             box.add(preview,top=8)
             box.add(row().apply{add(gainLabel,0,WRAP,1f);add(scale,WRAP)},top=17)
             bar.apply{
-                max=18
+                max=170
                 contentDescription=words.gain
-                progress=((initialGain-.3)/.05).roundToInt()
+                progress=((initialGain-.3)*100).roundToInt()
                 fun updateScale(v:Int) {
-                    scale.set(String.format(Locale.ROOT,"%.2f×",.3+v*.05))
+                    scale.set(String.format(Locale.ROOT,"%.2f×",(v+30)/100.0))
                     updatePanHint(v)
                 }
                 updateScale(progress)
@@ -842,35 +839,32 @@ class MainActivity:Activity(){
                 })
             }
             box.add(bar,h=48,top=3)
-            box.add(row().apply{add(label("0.30×",12,Ink.dim),WRAP);space();add(label("1.20×",12,Ink.dim),WRAP)})
+            box.add(row().apply{add(label("0.30×",12,Ink.dim),WRAP);space();add(label("2.00×",12,Ink.dim),WRAP)})
             text(words.angleLimits,Ink.mid,13)
             fun option(title:String,initial:Boolean)=Switch(this@MainActivity).apply{
                 text=title;textSize=15f;setTextColor(Ink.paper)
                 isChecked=initial;minHeight=dp(48)
                 box.add(this,top=4)
             }
-            val lift=option(tr("抬头低头幅度增加 10%","Increase tilt by 10%"),pitchPlus)
-            pitchSwitch=lift
             paint()
             val h=option(words.invertPan,reversePan)
             val v=option(words.invertTilt,reverseTilt)
             val bg=option(words.backgroundOption,backgroundAllowed)
             text(words.backgroundHint,Ink.mid,13)
-            fun gain() = .3 + bar.progress * .05
+            fun gain() = (bar.progress+30)/100.0
             if (s.canChangeLanguage) language.click(Ink.high, 12) {
                 if (s.changeLanguage(!words.english)) {
                     close()
                     makeHome()
                     // Keep the unfinished edits without silently committing them.
-                    settings(mode, gain(), h.isChecked, v.isChecked, bg.isChecked, lift.isChecked, panValue())
+                    settings(mode, gain(), h.isChecked, v.isChecked, bg.isChecked, panValue())
                 } else toast(words.languageHint)
             }
             reset.click(0, 12) {
                 if(mode!=Response.CHEST)edits[false]=bar.progress
                 mode = Response.CHEST
-                bar.progress = 14
-                horizontalBar.progress = 14
-                lift.isChecked = true
+                bar.progress = 70
+                horizontalBar.progress = 70
                 h.isChecked = false
                 v.isChecked = false
                 bg.isChecked = false
@@ -882,7 +876,7 @@ class MainActivity:Activity(){
                 fun save() {
                     val allowed = bg.isChecked &&
                         getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-                    s.configure(gain(), mode, h.isChecked, v.isChecked, allowed, lift.isChecked, panValue())
+                    s.configure(gain(), mode, h.isChecked, v.isChecked, allowed, panValue())
                     if (bg.isChecked && !allowed) toast(words.notificationsOff)
                     update(true)
                 }

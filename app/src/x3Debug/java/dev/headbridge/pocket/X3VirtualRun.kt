@@ -145,13 +145,14 @@ class X3VirtualRun:Instrumentation() {
         val original = words.english
         val restore = main {
             val gain = s.gain
+            val savedPan = s.chestPan
             val mode = s.response
             val pan = s.reverseYaw
             val tilt = s.reversePitch
             val background = s.background
             val action: () -> Unit = {
                 if (words.english != original) s.changeLanguage(original)
-                s.configure(gain, mode, pan, tilt, background)
+                s.configure(gain, mode, pan, tilt, background, savedPan)
             }
             action
         }
@@ -174,7 +175,7 @@ class X3VirtualRun:Instrumentation() {
             click(words.defaults)
             click(words.save)
             reachable(actionTitle())
-            check(main { s.gain == 1.0 && s.response == Response.CHEST && s.pitchPlus &&
+            check(main { s.gain == 1.0 && s.response == Response.CHEST && s.horizontalGain == 1.0 &&
                 !s.background && !s.reversePitch && !s.reverseYaw && !s.busy })
         } finally {
             main { restore() }
@@ -263,7 +264,7 @@ class X3VirtualRun:Instrumentation() {
             main{
                 if(!managed)attach()
                 if(scenario=="reopen")attachLoopback(sim) else put("camera",sim.link)
-                s.configure(1.0,Response.CHEST,false,false,scenario in setOf("notify","lock","relock","restop"),true)
+                s.configure(1.0,Response.CHEST,false,false,scenario in setOf("notify","lock","relock","restop"),1.0)
             }
             waitFor("center",8800){s.subscribed && s.centered && s.stable}
             check(main{field(s,"reader").let{it as X3Reader}.endpoint!=android.os.Process.myPid()})

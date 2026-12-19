@@ -136,18 +136,21 @@ internal class Session(val app:Application){
     var response=Response.entries.firstOrNull { it.name==prefs.getString("velaProfile",null) }
         ?:Response.CHEST
         private set
-    // Chest is a physical angle match by default. Keep old gain for
-    // other profiles; remember later explicit changes to Chest separately.
-    fun gainFor(r:Response)=savedGain(prefs.getFloat(if(r==Response.CHEST)"velaChestGain" else "velaGain",1f))
+    fun gainFor(r:Response):Double{
+        if(r!=Response.CHEST)return savedGain(prefs.getFloat("velaGain",1f))
+        if(prefs.contains("velaTiltGain"))return savedGain(prefs.getFloat("velaTiltGain",1f))
+        val actual=if(prefs.contains("velaChestGain") || prefs.contains("velaPitchPlus"))
+            migratedTilt(prefs.getFloat("velaChestGain",1f),prefs.getBoolean("velaPitchPlus",true))
+        else 1.0
+        prefs.edit().putFloat("velaTiltGain",actual.toFloat()).apply()
+        return actual
+    }
     var gain=gainFor(response)
         private set
-    var pitchPlus=prefs.getBoolean("velaPitchPlus",true)
-        private set
-    var chestPan=prefs.getFloat("velaPanGain18",1.50f)
-        .takeIf{it in .3f..1.80f}?.let{kotlin.math.round(it.toDouble()*20)/20}?:1.50
+    var chestPan=savedGain(prefs.getFloat("velaPanGain18",1.50f))
         private set
     val horizontalGain get()=panGain(gain,response,chestPan)
-    val verticalGain get()=tiltGain(gain,response,pitchPlus)
+    val verticalGain get()=gain
     var reverseYaw=prefs.getBoolean("x3ReverseYaw",false)
         private set
     var reversePitch=prefs.getBoolean("x3ReversePitch",false)
@@ -462,7 +465,7 @@ internal class Session(val app:Application){
                             else->p
                         }
                         if(p==null || base==null || !g.arm(now,usesMount) ||
-                            !follower.arm(p,now,false,response,base,pitchPlus,afterTurn=attempt.fromTurn)){
+                            !follower.arm(p,now,false,response,base,afterTurn=attempt.fromTurn)){
                             stop(words.feedbackExpired);return
                         }
                         origin=base
@@ -538,7 +541,7 @@ internal class Session(val app:Application){
             }
         }else if(angle!=null){
             val step=if(previewAt==0L).035 else (now-previewAt)*1e-9
-            preview=previewFilter.update(followTarget(angle,gain,false,response,pitchPlus,chestPan=chestPan),step,response,stream.last?.time)
+            preview=previewFilter.update(followTarget(angle,gain,false,response,chestPan=chestPan),step,response,stream.last?.time)
             previewAt=now
         }else if(previewAt!=0L)resetPreview()
     }
@@ -592,7 +595,7 @@ internal class Session(val app:Application){
         if(background && refreshNotice?.invoke()!=true){stop(words.stopNotificationMissing);return}
         val at=System.nanoTime()
         if(!stream.fresh(at) || !p.valid(at) || at-current !in 0 until LEASE || !link.arm(at,true) ||
-            !follower.arm(p,at,false,response,base,pitchPlus,resume=true)){
+            !follower.arm(p,at,false,response,base,resume=true)){
             stop(words.feedbackExpired);return
         }
         recovery=null;origin=base;lastControl=at
@@ -793,15 +796,14 @@ internal class Session(val app:Application){
         return true
     }
 
-    fun configure(g:Double,r:Response,horizontal:Boolean,vertical:Boolean,bg:Boolean,boost:Boolean=pitchPlus,pan:Double=chestPan) {
+    fun configure(g:Double,r:Response,horizontal:Boolean,vertical:Boolean,bg:Boolean,pan:Double=chestPan) {
         if(busy || !g.isFinite())return
         if(response!=r)chest.reset()
-        if(r==Response.CHEST && pan.isFinite())chestPan=pan.coerceIn(.3,1.80)
-        pitchPlus=boost
-        gain=g.coerceIn(.3,1.2);response=r;reverseYaw=horizontal;reversePitch=vertical;background=bg
-        prefs.edit().putFloat(if(r==Response.CHEST)"velaChestGain" else "velaGain",gain.toFloat()).putBoolean("x3ReverseYaw",reverseYaw)
+        if(r==Response.CHEST && pan.isFinite())chestPan=pan.coerceIn(.3,2.0)
+        gain=g.coerceIn(.3,2.0);response=r;reverseYaw=horizontal;reversePitch=vertical;background=bg
+        prefs.edit().putFloat(if(r==Response.CHEST)"velaTiltGain" else "velaGain",gain.toFloat()).putBoolean("x3ReverseYaw",reverseYaw)
             .putBoolean("x3ReversePitch",reversePitch).putString("velaProfile",r.name)
-            .putBoolean("background",bg).putFloat("velaPanGain18",chestPan.toFloat()).putBoolean("velaPitchPlus",pitchPlus).apply()
+            .putBoolean("background",bg).putFloat("velaPanGain18",chestPan.toFloat()).apply()
         alert=""
         resetPreview()
         wake()
@@ -873,14 +875,14 @@ internal class Session(val app:Application){
         if(!canStart || !app.getSystemService(PowerManager::class.java).isInteractive ||
             (background && !serviceReady) || link==null || p==null || !p.valid(t) ||
             !stream.fresh(t) || current==null ||
-            base==null || !link.arm(t,usesMount) || !follower.arm(p,t,false,response,base,pitchPlus)){
+            base==null || !link.arm(t,usesMount) || !follower.arm(p,t,false,response,base)){
             stop(words.conditionsChanged);return
         }
         resetPreview()
         origin=base
         checkpoint=null;reconnectCount=0;recoveredCamera=0;lastControl=t
         angleHistory.clear()
-        stats=TrackingStats(t,response,gain,pitchPlus,chestPan)
+        stats=TrackingStats(t,response,gain,chestPan)
         report?.stage(words.trackingStarted)
         alert=""
     }

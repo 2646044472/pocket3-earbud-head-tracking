@@ -9,20 +9,17 @@ internal data class Stick(val pitch: Int = 1024, val yaw: Int = 1024) {
 }
 
 internal fun panGain(gain:Double,mode:Response,chestPan:Double)=
-    if(mode==Response.CHEST && chestPan in .3..1.80)chestPan else gain
-
-internal fun tiltGain(gain:Double,mode:Response,boost:Boolean)=
-    if(mode==Response.CHEST && boost)gain*1.10 else gain
+    if(mode==Response.CHEST && chestPan in .3..2.0)chestPan else gain
 
 /** Limit both sides of the asymmetric travel. Fade behind the wearer to
  * avoid a +180/-180 snap. Preserve gaze inside the usable framing window. */
 internal fun followTarget(head:Angles,gain:Double,yawOnly:Boolean,mode:Response=Response.NORMAL,
-                          boost:Boolean=false,base:CameraPose?=null,chestPan:Double=gain):Angles {
+                          base:CameraPose?=null,chestPan:Double=gain):Angles {
     val u=if(mode==Response.CHEST)((abs(head.right)-70.0)/54.0).coerceIn(0.0,1.0) else .0
     val pan=mode.panLimit*(1-u*u*(3-2*u))
     val tilt=mode.tiltLimit
     val right=(head.right*panGain(gain,mode,chestPan)).coerceIn(-pan,pan)
-    val up=if(yawOnly).0 else (head.up*tiltGain(gain,mode,boost)).coerceIn(-tilt,tilt)
+    val up=if(yawOnly).0 else (head.up*gain).coerceIn(-tilt,tilt)
     if(mode!=Response.CHEST || base==null)return Angles(right,up)
     // Keeping an off-centre composition cannot move the safe framing
     // window towards the short end of the mechanical travel.
@@ -57,7 +54,6 @@ internal class Follower {
     val active get() = zero != null
 
     private var yawOnly=false
-    private var boostTilt=false
     var recovering=false
         private set
     private var priorLook:Angles?=null
@@ -104,7 +100,7 @@ internal class Follower {
     private var usedCoast=false
     private var yawTurnUntil=0L
     private var tiltTurnUntil=0L
-    fun arm(camera: CameraPose, now: Long, horizontalOnly:Boolean=false,mode:Response=Response.NORMAL,base:CameraPose=camera,boost:Boolean=false,resume:Boolean=false,afterTurn:Boolean=false): Boolean {
+    fun arm(camera: CameraPose, now: Long, horizontalOnly:Boolean=false,mode:Response=Response.NORMAL,base:CameraPose=camera,resume:Boolean=false,afterTurn:Boolean=false): Boolean {
         if (!camera.valid(now)) { stop(words.waitingGimbal); return false }
         waitingForSample=false
         if(!base.valid(now) || abs(base.yaw-camera.yaw)>mode.panLimit+6 ||
@@ -113,7 +109,7 @@ internal class Follower {
             stop(words.outsideLimits);return false
         }
         zero = base
-        priorLook=null;recovering=false;boostTilt=boost
+        priorLook=null;recovering=false
         requestChestHome=false
         lastSweep=null;checkingPanAt=null;checkReports=0;panFault=""
         blendAt=null;invalidTiltAt=null;firstGoodHead=null
@@ -157,7 +153,7 @@ internal class Follower {
         if (now-lastTick !in 0..LEASE) return stop(words.controlStalled)
         if (head==null || now-headAt !in 0..HEAD_TTL) return stop(words.motionLost)
         if (cam==null || !cam.valid(now)) return stop(if (cam?.jam==true) words.blocked else words.feedbackLost)
-        if (gain !in 0.3..1.2 || !head.right.isFinite() || !head.up.isFinite() ||
+        if (gain !in 0.3..2.0 || !head.right.isFinite() || !head.up.isFinite() ||
             abs(head.right)>(if(response==Response.CHEST)180 else if(response.fast)135 else 85)) return stop(words.outsideRange)
         val horizontalGain=panGain(gain,response,chestPan)
         val yr = cam.yaw-origin.yaw
@@ -440,7 +436,7 @@ internal class Follower {
                 }
             }
         }
-        val gazeTarget=followTarget(if(holdHead)Angles(.0,.0) else head,gain,yawOnly,response,boostTilt,origin,chestPan)
+        val gazeTarget=followTarget(if(holdHead)Angles(.0,.0) else head,gain,yawOnly,response,origin,chestPan)
         if(blendAt?.let{now-it>=190*MS}==true){bodyPriorityAt=null;blendAt=null;awaitingYaw=false}
         if(chest && returnForward){
             bodyPriorityAt=cam.time

@@ -73,7 +73,7 @@ class PocketHeadingTest {
                 val turn=dir*total*fraction
                 val joint=-dir*min(54.0,min(i*6.0,max(.0,(20-i)*7.0)))
                 val p=CameraPose(joint,12.0,t,lens=Angles(wrap(161.0+turn+joint),-12.0))
-                if(i==0)assertTrue(f.arm(p,t,false,Response.CHEST,p.forward(),true))
+                if(i==0)assertTrue(f.arm(p,t,false,Response.CHEST,p.forward()))
                 c.update(ref,p,t)
                 finalHead=when(headMode){
                     "still"->.0
@@ -87,7 +87,7 @@ class PocketHeadingTest {
                 val gaze=c.chestGaze(head,t,head)
                 f.tick(gaze,t,p,t,1.2,returnForward=c.returningForward)
                 assertTrue("$total $headMode $i "+f.state,f.active)
-                assertEquals(-13.2,f.target.up,.001)
+                assertEquals(-12.0,f.target.up,.001)
             }
             val t=3200*MS
             assertEquals("$dir $total $headMode",.0,f.target.right,.01)

@@ -9,14 +9,14 @@ class ContinuousMotionTest {
         var failed=0
         var homes=0
         var worst=.0
-        for(panGain in listOf(1.2,1.25,1.30,1.50,1.80))for(pattern in 0..4)for(dir in listOf(-1,1))
+        for(panGain in listOf(1.2,1.25,1.30,1.50,1.80,2.0))for(pattern in 0..4)for(dir in listOf(-1,1))
         for(hz in listOf(2.6,3.1,3.5))for(lag in listOf(20,70))for(phase in 0..3){
             val mount=ChestReference()
             val f=Follower()
             var p=CameraPose(.0,.0,0,lens=Angles(170.0,.0))
             val ref=Rotation.IDENTITY
             mount.update(ref,p,0)
-            assertTrue(f.arm(p,0,false,Response.CHEST,boost=true))
+            assertTrue(f.arm(p,0,false,Response.CHEST))
             var pan=.0
             var tilt=.0
             var previous=Angles(.0,.0)
@@ -78,7 +78,7 @@ class ContinuousMotionTest {
                     when(attempt.poll(now,(lastHome+80)*MS,p,true,(lastHome+40)*MS)){
                         HomeWindow.State.WAIT->continue
                         HomeWindow.State.READY->{
-                            assertTrue(f.arm(p,now,false,Response.CHEST,p.forward(),true,afterTurn=true))
+                            assertTrue(f.arm(p,now,false,Response.CHEST,p.forward(),afterTurn=true))
                             panLag=-pan;tiltLag=-tilt
                             home=null
                             continue
@@ -86,7 +86,7 @@ class ContinuousMotionTest {
                         else->f.stop("home")
                     }
                 }
-                stick=f.tick(gaze,h*MS,p,now,1.2,mount.waiting,mount.returningForward,panGain)
+                stick=f.tick(gaze,h*MS,p,now,if(panGain==2.0)2.0 else 1.32,mount.waiting,mount.returningForward,panGain)
                 if(!f.active || mount.failed(now)){
                     if(++failed<=8)println("Failed $pattern $dir $hz $lag $phase t=$t pan=$pan tilt=$tilt fault="+f.panFault+" "+f.state)
                     break
@@ -98,7 +98,7 @@ class ContinuousMotionTest {
                     home=HomeWindow(now,p.feedbackEpoch)
                     stick=Stick.ZERO
                 }
-                if(t>=10500)worst=max(worst,max(abs(pan-dir*20*panGain),abs(tilt-7.92)))
+                if(t>=10500)worst=max(worst,max(abs(pan-dir*20*panGain),abs(tilt-(if(panGain==2.0)12.0 else 7.92))))
             }
             assertNull("incomplete return",home)
         }

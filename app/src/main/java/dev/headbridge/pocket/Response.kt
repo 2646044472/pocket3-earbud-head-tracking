@@ -23,9 +23,12 @@ internal enum class Response(val near:Double,val far:Double,
         CHEST -> words.chest
     }
 }
-// SharedPreferences stores floats. 1.2f widened to Double is above 1.2.
+// Save the displayed ratio directly, including legacy values such as 1.32.
 internal fun savedGain(raw:Float):Double =
-    if(raw in .3f..1.2f) kotlin.math.round(raw.toDouble()*20.0)/20.0 else 1.0
+    if(raw in .3f..2f) kotlin.math.round(raw.toDouble()*100.0)/100.0 else 1.0
+
+internal fun migratedTilt(old:Float,hadLift:Boolean):Double =
+    savedGain(if(hadLift) old*1.1f else old)
 
 internal class TargetFilter {
     var value=Angles(0.0,0.0)

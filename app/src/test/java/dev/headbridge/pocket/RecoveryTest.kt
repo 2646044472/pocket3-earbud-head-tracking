@@ -73,7 +73,7 @@ class RecoveryTest {
         assertEquals(3.0,a.tiltDelta,1e-6)
         assertEquals(Angles(20.0,3.0),a.relative(Angles(24.0,6.0),p.time,null))
         val f=Follower()
-        assertTrue(f.arm(p,p.time,false,Response.CHEST,p.forward(),true,resume=true))
+        assertTrue(f.arm(p,p.time,false,Response.CHEST,p.forward(),resume=true))
         assertEquals(18.0,f.smoothed.right,.01)
         assertEquals(4.0,f.smoothed.up,.01)
     }

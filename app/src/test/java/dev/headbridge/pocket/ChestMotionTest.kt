@@ -123,7 +123,7 @@ class ChestMotionTest {
         val ear=ArrayDeque<Pair<Int,Head>>()
         fun ramp(t:Int,start:Int,d:Int)=(1-cos(PI*((t-start).toDouble()/d).coerceIn(0.0,1.0)))/2
         fun rate(x:Int)=sign(x-1024.0)*max(0,abs(x-1024)-15)*motor
-        follower.arm(sample,0,false,Response.CHEST,boost=true)
+        follower.arm(sample,0,false,Response.CHEST)
         mount.update(anchor,sample,0)
         val end=if(full)17100 else 14300
         val release=if(full)7300 else 5700
@@ -171,7 +171,7 @@ class ChestMotionTest {
                 mount.update(anchor,sample,at)
                 val h=x3.last!!
                 val gaze=mount.chestGaze(h.q.angles(),h.time,mount.sampleTime?.let{x3.at(it)?.angles()})
-                ordered=follower.tick(gaze,h.time,sample,at,gain,mount.waiting)
+                ordered=follower.tick(gaze,h.time,sample,at,gain*1.1,mount.waiting,chestPan=gain)
                 if(!follower.active || mount.failed(at)){
                     if(r.failures.values.sum()<12)println("Turning failure $seed at $t body=$body neck=$neck yaw=$yaw tilt=$tilt sample=$sample gaze=$gaze lag=$lag motor=$motor native=$native "+follower.state)
                     r.failures[follower.state]=1+(r.failures[follower.state]?:0)
