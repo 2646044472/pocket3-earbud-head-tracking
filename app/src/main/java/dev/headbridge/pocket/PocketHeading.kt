@@ -108,6 +108,21 @@ internal class ChestReference {
         heading=h;tilt=u;previous=p;missing=null
     }
 
+    /** Reconstruct the forward ray in chest coordinates. The existing
+     * time alignment gives separate differences on the two world axes.
+     * Remove yaw first, then undo chest lean around the chest's right
+     * axis, not around the already turned head. No roll is inferred.
+     * Keep extreme pitch on the input guard path, not a flipped yaw. */
+    fun chestGaze(head:Angles,headAt:Long,matched:Angles?):Angles{
+        val planar=relative(head,headAt,matched)
+        val lean=wrap(head.up-planar.up)
+        if(!aligned || waiting || abs(lean)<1e-6 || abs(planar.up)>75 ||
+            abs(head.up)>=89.9)return planar
+        val ray=Rotation.fromAngles(planar.right,head.up)
+        val local=(Rotation.fromAngles(.0,-lean)*ray).angles()
+        return local
+    }
+
     /** Camera reports arrive about every 100 ms. Remove shared motion
      * between reports only up to the measured head displacement. A phone
      * rotation, stale sample, or rate alone can never turn the camera. */

@@ -155,7 +155,8 @@ class ChestMotionTest {
             tilt=tilt.coerceIn(-70.0,60.0)
             if(t==nextEar){
                 val delay=rand.nextInt(6,14)
-                ear.add(t+delay to Head(Rotation.fromAngles(wrap(body+relative),lean+nod*12.0),at,1))
+                val headTurn=Rotation.fromAngles(body,lean)*Rotation.fromAngles(relative,nod*12.0)
+                ear.add(t+delay to Head(headTurn,at,1))
                 nextEar+=rand.nextInt(15,20)
             }
             if(t==nextCamera){
@@ -169,7 +170,7 @@ class ChestMotionTest {
             if(t==nextTick){
                 mount.update(anchor,sample,at)
                 val h=x3.last!!
-                val gaze=mount.relative(h.q.angles(),h.time,mount.sampleTime?.let{x3.at(it)?.angles()})
+                val gaze=mount.chestGaze(h.q.angles(),h.time,mount.sampleTime?.let{x3.at(it)?.angles()})
                 ordered=follower.tick(gaze,h.time,sample,at,gain,mount.waiting)
                 if(!follower.active || mount.failed(at)){
                     if(r.failures.values.sum()<12)println("Turning failure $seed at $t body=$body neck=$neck yaw=$yaw tilt=$tilt sample=$sample gaze=$gaze lag=$lag motor=$motor native=$native "+follower.state)

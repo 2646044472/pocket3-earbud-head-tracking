@@ -98,6 +98,29 @@ class PocketHeadingTest {
         }
     }
 
+    @Test fun chestRayIgnoresLaggingJointAndRecoversLiveLookAcrossWrap(){
+        for(dir in listOf(-1,1))for(lean in listOf(-32.0,.0,26.0)){
+            val ref=Rotation.IDENTITY
+            val chest=ChestReference()
+            val joints=listOf(0,12,23,37,48,53,43,29,15,5,0,8,16,25)
+            for((i,j) in joints.withIndex()){
+                val t=i*100*MS
+                val body=dir*min(i*36,180).toDouble()
+                val pitch=lean*min(i,5)/5
+                val joint=dir*j.toDouble()*(if(i<10)-1 else 1)
+                val tilt=sin(i*.5)*12
+                val pose=CameraPose(joint,-tilt,t,lens=Angles(wrap(170+body+joint),pitch+tilt))
+                chest.update(ref,pose,t)
+                val neck=if(i<8)-dir*16.0 else dir*25.0
+                val head=Rotation.fromAngles(body,pitch)*Rotation.fromAngles(neck,12.0)
+                val gaze=chest.chestGaze(head.angles(),t,null)
+                assertEquals(neck,gaze.right,1e-6)
+                assertEquals(12.0,gaze.up,1e-6)
+                if(i==13)assertEquals(.0,gaze.right-joint,1e-6)
+            }
+        }
+    }
+
     @Test fun leaningAndNoddingAreIndependentAndGainAppliesLast(){
         val telemetry=Telemetry()
         val anchor=Rotation.IDENTITY

@@ -64,6 +64,7 @@ internal class Session(val app:Application){
     private var cameraEpoch=0L
     private var origin:CameraPose?=null
     private var home:HomeWindow?=null
+    private var lastTurnHome:Long?=null
     val homing get()=home!=null
     private var lastDevice:String?=null
     val knowsCamera get()=prefs.contains("velaCamera")
@@ -175,7 +176,7 @@ internal class Session(val app:Application){
     }
     private fun gaze(now:Long):Angles?=if(reconnecting || (usesMount && needsPairZero))null else stream.angles(now)?.let{ raw->
         val angle=if(!usesMount || !chest.aligned)raw else
-            chest.relative(raw,stream.last!!.time,chest.sampleTime?.let(stream::anglesAt))
+            chest.chestGaze(raw,stream.last!!.time,chest.sampleTime?.let(stream::anglesAt))
         Angles(if(reverseYaw)-angle.right else angle.right,if(reversePitch)-angle.up else angle.up)
     }
     val current get()=gaze(System.nanoTime())
@@ -212,6 +213,7 @@ internal class Session(val app:Application){
             else "云台已暂停，核对原来的零点后自动继续"
         earRetry.pending && !live->if(words.english)"Reconnecting X3. Gently turn your head."
             else "正在恢复 X3 头姿，戴好耳机轻轻转头"
+        home?.fromTurn==true->if(words.english)"Centering lens on chest" else "急转回正中 · 保留头姿零点"
         homing->if(words.english)"Recentering Pocket 3…" else "正在回正云台和头姿…"
         alignAfterLoss->if(words.english)"Calibration kept. Face forward and recenter after reconnect."
             else "精校已保留，重新连接后请面朝前方点回正"
@@ -396,7 +398,7 @@ internal class Session(val app:Application){
                 }
                 HomeWindow.State.READY,HomeWindow.State.REBASE->{
                     home=null
-                    val rebase=outcome==HomeWindow.State.REBASE
+                    val rebase=!attempt.fromTurn && outcome==HomeWindow.State.REBASE
                     if(active){
                         // Keep the head and handle zero captured at the tap.
                         // A glance while the camera settles is intentional.
@@ -410,6 +412,8 @@ internal class Session(val app:Application){
                             stop(words.feedbackExpired);return
                         }
                         origin=base
+                        lastControl=now
+                        if(attempt.fromTurn)android.util.Log.i("VelaSetup","Turn return: verified")
                     }
                     alert=if(rebase){
                         if(words.english)"Using settled camera position" else "已按稳定后的镜头方向对齐"
@@ -445,11 +449,21 @@ internal class Session(val app:Application){
             val stamp=stream.last?.time?:0L
             val sentAt=System.nanoTime()
             val output=follower.tick(angle,stamp,p,sentAt,gain,usesMount && !mountReady)
-            val home=origin
-            if(active && p!=null && home!=null)stats?.update(sentAt,stamp,p.time,follower.smoothed,
-                Angles(p.yaw-home.yaw,wrap(home.pitch-p.pitch)),follower.waitingForSample,follower.recovering)
+            val basePose=origin
+            if(active && p!=null && basePose!=null)stats?.update(sentAt,stamp,p.time,follower.smoothed,
+                Angles(p.yaw-basePose.yaw,wrap(basePose.pitch-p.pitch)),follower.waitingForSample,follower.recovering)
             if(!active)stop(g?.feedbackIssue?:follower.state)
             else if(!stream.calibrated || g==null || p==null)stop(words.feedbackExpired)
+            else if(follower.requestChestHome && mountReady && stream.fresh(sentAt) &&
+                lastTurnHome?.let{sentAt-it>=2000*MS}!=false && g.recenter(sentAt)){
+                // Release the stick lease and use Pocket's own home command.
+                // Unlike the manual button, never call centerHead() here.
+                lastTurnHome=sentAt
+                checkpoint=null
+                home=HomeWindow(sentAt,p.feedbackEpoch)
+                android.util.Log.i("VelaSetup","Turn return: requested")
+                return
+            }
             else if(!g.move(output,sentAt,stamp,p.time)){
                 // The network thread may see expiry a fraction of a tick first.
                 val t=System.nanoTime()

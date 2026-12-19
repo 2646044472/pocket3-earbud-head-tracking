@@ -82,7 +82,8 @@ internal class X3Run(wasPending:Boolean=false) {
 
 /** A positive status shortens settling. When the reply is absent we can
  * rebase on steady camera telemetry, never on a timer alone. */
-internal class HomeWindow(private val pressed:Long) {
+internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=null) {
+    val fromTurn get()=turnEpoch!=null
     enum class State { WAIT, READY, REBASE, PREVIEW, FAILED }
     private var anchor:CameraPose?=null
     private var latest=0L
@@ -91,6 +92,17 @@ internal class HomeWindow(private val pressed:Long) {
     fun poll(now:Long,ack:Long,pose:CameraPose?,healthy:Boolean,sent:Long=0L):State {
         val dt=now-pressed
         if(ack<0 || dt !in 0..4200*MS || pose?.jam==true)return State.FAILED
+        if(fromTurn){
+            if(!healthy || pose==null || !pose.valid(now) || pose.feedbackEpoch!=turnEpoch ||
+                pose.handleYaw?.isFinite()!=true || pose.handleUp?.isFinite()!=true)return State.FAILED
+            // An ACK or a motionless off-axis joint alone cannot authorize
+            // automatic resumption. Do not adopt a new origin on timeout.
+            if(sent<=0 || sent<pressed || sent-pressed>250*MS || pose.time<=sent ||
+                kotlin.math.abs(wrap(pose.yaw))>8 || !pose.inChestRange()){
+                anchor=null;count=0
+                return State.WAIT
+            }
+        }
         val accepted=ack>pressed && ack<=now
         if(confirmed!=accepted || !healthy || pose==null || !pose.valid(now)){
             anchor=null;count=0

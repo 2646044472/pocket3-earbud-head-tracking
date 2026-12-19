@@ -1,5 +1,7 @@
 # Hardware guide · Vela 0.7.9
 
+Keep the gimbal clear. During active chest tracking, a confirmed rapid turn approaching the travel edge can request native lens recenter. This can move the camera abruptly. Head and handle references are retained, and resumption requires measured center feedback.
+
 [Home](../README.md) · [中文指南](zh.md) · [Tests](testing.md)
 
 Use a phone, earbuds and camera you control. The app runs on Android API 29+, but motion input depends on hardware, firmware and OS permissions. The optional setup helper is specific to **Xiaomi 15 Pro** (`haotian`), API 37 and the primary phone user. Keep the original signing key for upgrades. End tracking and check cleanup before installing over an existing version.

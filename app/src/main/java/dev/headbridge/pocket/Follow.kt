@@ -58,6 +58,10 @@ internal class Follower {
     var recovering=false
         private set
     private var priorLook:Angles?=null
+    // One fresh edge event for the session owner. Standalone control and
+    // the transport still enforce the original joint and stall limits.
+    var requestChestHome=false
+        private set
     private var bodyPriorityAt:Long?=null
     private var blendAt:Long?=null
     private var invalidTiltAt:Long?=null
@@ -82,6 +86,7 @@ internal class Follower {
         }
         zero = base
         priorLook=null;recovering=false;boostTilt=boost
+        requestChestHome=false
         blendAt=null;invalidTiltAt=null;firstGoodHead=null
         bodyPriorityAt=null;priorPanRate=.0;yieldingPan=false
         yieldingTilt=false
@@ -111,6 +116,7 @@ internal class Follower {
     }
 
     fun tick(head: Angles?, headAt: Long, cam: CameraPose?, now: Long, gain: Double, waitHeading:Boolean=false): Stick {
+        requestChestHome=false
         val origin=zero ?: return Stick.ZERO
         if (now-lastTick !in 0..LEASE) return stop(words.controlStalled)
         if (head==null || now-headAt !in 0..HEAD_TTL) return stop(words.motionLost)
@@ -217,7 +223,11 @@ internal class Follower {
                 // can exceed the motor's commanded speed. This exception
                 // only applies to a witnessed sweep at the short end and
                 // cannot add outward drive or extend the stall timeout.
-                if(shortEnd && abs(lookChange)<9.0 &&
+                // When already returning to chest forward, the projected
+                // neck angle also changes with lean. Require a continuing
+                // same-direction sweep before accepting that larger change.
+                if(shortEnd && (abs(lookChange)<9.0 ||
+                    (centeringChest && continuingPan(baseMotion,lookChange))) &&
                     abs(baseMotion)<=4.5+elapsed*3.2e-7 && abs(travel)<abs(baseMotion))return true
                 return (abs(lookChange)<=7+elapsed*7e-8 || (pan && continuingPan(baseMotion,lookChange))) &&
                     abs(baseMotion)<=4.5+elapsed*5.4e-7 &&
@@ -226,6 +236,7 @@ internal class Follower {
             // Native follow keeps unwinding after a handle turn. When the
             // wearer is looking forward, do not race it back to center.
             if(abs(body)>2 && elapsed<=190*MS)yawTurnUntil=cam.time+420*MS
+            val priorCounter=yieldingPan
             yieldingPan=counter(body,panMove,head.right,lastLook?.right,true,
                 panPos in 54.0..63.0 && panMove>0 && yieldingPan)
             val rate=if(mount && !waitHeading && elapsed in 42*MS..235*MS)body*1e9/elapsed else .0
@@ -244,6 +255,13 @@ internal class Follower {
                 cam.time-sweepAt>=100*MS && abs(rate)<160 &&
                 (abs(panPos)<=8 || panPos*(panPos-panMove)<=0))
                 blendAt=max(cam.time,sweepAt+120*MS)
+            // Ask for native return while still moving toward the limit,
+            // never as a retry on a stationary, obstructed or failed axis.
+            requestChestHome=centeringChest && priorCounter && yieldingPan &&
+                priorPanRate*rate>0 && abs(rate)>90 && panMove*panPos>0 &&
+                (panPos in 52.0..63.0 || panPos in -126.0..-92.0) &&
+                elapsed in 42*MS..235*MS && now-cam.time<=75*MS && now-headAt<=65*MS &&
+                cam.feedbackEpoch==last.feedbackEpoch
             priorPanRate=if(elapsed<=158*MS)rate else .0
             val u=cam.handleUp
             yieldingTilt=counter(bodyTilt?:.0,tiltMove,head.up,lastLook?.up)

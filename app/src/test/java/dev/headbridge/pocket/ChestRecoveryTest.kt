@@ -132,6 +132,37 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun nativeReturnNeedsConfirmedSweepAndMeasuredCenter(){
+        for(dir in listOf(1,-1)){
+            val f=Follower()
+            assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST))
+            val steps=if(dir==1)listOf(20,40,60,80,96) else listOf(20,40,55)
+            var at=0L
+            for((i,angle) in steps.withIndex()){
+                at=(i+1)*100L
+                val p=pose(at,-dir*angle.toDouble(),.0,dir*(i+1)*30.0)
+                f.tick(Angles(24.0,.0),at*MS,p,at*MS,1.2)
+                assertTrue(f.active)
+                assertEquals(i==steps.lastIndex,f.requestChestHome)
+            }
+            fun trial(offset:Double,epoch:Long=0,ack:Boolean=true):HomeWindow.State{
+                val h=HomeWindow(at*MS,0)
+                var state=HomeWindow.State.WAIT
+                for(i in 1..44){
+                    val t=at+i*100
+                    val p=pose(t,offset,.0,dir*180.0).copy(feedbackEpoch=epoch)
+                    state=h.poll(t*MS,if(ack)(at+60)*MS else 0,p,true,(at+30)*MS)
+                    if(state!=HomeWindow.State.WAIT)break
+                }
+                return state
+            }
+            assertEquals(HomeWindow.State.READY,trial(.5))
+            assertEquals(HomeWindow.State.REBASE,trial(.5,ack=false))
+            assertEquals(HomeWindow.State.FAILED,trial(39.0))
+            assertEquals(HomeWindow.State.FAILED,trial(.0,1))
+        }
+    }
+
     @Test fun waitForRealReturnThroughPitchSpikeAtMaxGain(){
         for(sign in listOf(-1,1)){
             val f=Follower()

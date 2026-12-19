@@ -1,5 +1,7 @@
 # Testing without devices
 
+The controller simulations exercise the stick path with compound head and chest rotations. They do not simulate DJI firmware executing a native recenter. A separate test checks both edge triggers, rejects a stationary offset despite acknowledgment, and verifies the feedback epoch and measured center. Native return timing still needs hardware validation.
+
 Repeated handle turns temporarily prioritize calibrated chest heading over lateral gaze. In 0.7.9 the controller waits for a fresh report of deceleration and a joint within 8 degrees of forward or crossing forward before blending back to live gaze over 260 ms. Extreme relative pitch suspends gaze input until two fresh normal samples arrive, with an 800 ms timeout. A second 432-case simulation at 1.20 gain and boosted tilt checks the same rapid half-turns.
 
 In 0.7.8, ChestMotionTest.rapidHalfTurns simulates 432 half-turns and returns with a missed report, 10–80 ms of lag and 560–900 ms turns. The old controller stopped in 23 cases. The updated controller completed all cases. The last simulated error above 5 degrees was 3,219 ms after the turn. This timing is specific to the synthetic motors. ChestRecoveryTest also injects a jam, stalled joint and inconsistent optical motion across the heading wrap.
