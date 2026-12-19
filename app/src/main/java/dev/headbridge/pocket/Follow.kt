@@ -62,6 +62,8 @@ internal class Follower {
     // the transport still enforce the original joint and stall limits.
     var requestChestHome=false
         private set
+    var returnReason=""
+        private set
     private var bodyPriorityAt:Long?=null
     private var blendAt:Long?=null
     private var lastSweep:Long?=null
@@ -81,6 +83,7 @@ internal class Follower {
     // Accumulated handle travel while stabilization carries the joint
     // the other way. Independent of X3 magnitude, gain and yaw wrapping.
     private var counterArc=.0
+    private var opticalCatch=false
     private var priorPanRate=.0
     private var yieldingPan=false
     private var yieldingTilt=false
@@ -108,7 +111,7 @@ internal class Follower {
         awaitingYaw=afterTurn && mode==Response.CHEST
         lastLookStamp=null;stableYawSince=null
         bodyPriorityAt=if(awaitingYaw)now else null
-        counterArc=.0;priorPanRate=.0;yieldingPan=false
+        counterArc=.0;opticalCatch=false;priorPanRate=.0;yieldingPan=false
         yieldingTilt=false
         coastSince=null;usedCoast=false
         yawTurnUntil=0L;tiltTurnUntil=0L
@@ -136,7 +139,7 @@ internal class Follower {
     }
 
     fun tick(head: Angles?, headAt: Long, cam: CameraPose?, now: Long, gain: Double, waitHeading:Boolean=false,returnForward:Boolean=false): Stick {
-        requestChestHome=false
+        requestChestHome=false;returnReason=""
         val origin=zero ?: return Stick.ZERO
         if (now-lastTick !in 0..LEASE) return stop(words.controlStalled)
         if (head==null || now-headAt !in 0..HEAD_TTL) return stop(words.motionLost)
@@ -262,6 +265,16 @@ internal class Follower {
                 panPos in 54.0..63.0 && panMove>0 && yieldingPan)
             val rate=if(mount && !waitHeading && elapsed in 42*MS..235*MS)body*1e9/elapsed else .0
             // Only consecutive, consistent counter-rotation counts as lag.
+            // One fresh chance at the end of a turn. The camera may
+            // stop reporting outward travel between two 10 Hz reports.
+            // Require witnessed optical catch-up on the preceding report,
+            // never a static off-axis pose alone or a repeated retry.
+            val parkedAfterTurn=opticalCatch && priorCounter && !checkingPan && mount &&
+                !waitHeading && !holdHead && abs(counterArc)>=48 && counterArc*panPos<0 &&
+                abs(panPos) in 44.0..CHEST_MAX_PAN && abs(head.right)<=12 &&
+                abs(body)<=1.8 && abs(panMove)<=1 && elapsed in 42*MS..158*MS &&
+                cam.feedbackEpoch==last.feedbackEpoch && now-cam.time<=75*MS &&
+                now-headAt<95*MS && !yawWatch.timedOutWhileDriving(now)
             counterArc=when {
                 !yieldingPan || abs(rate)<18 || cam.feedbackEpoch!=last.feedbackEpoch -> .0
                 counterArc*body<=0 -> body
@@ -270,6 +283,10 @@ internal class Follower {
             // A gradual turn can run out of travel below the fast-turn
             // threshold. A moving lens confirms lag rather than obstruction.
             val opticalStep=body+panMove
+            opticalCatch=priorCounter && yieldingPan && opticalStep*body>0 &&
+                abs(opticalStep)>=.6 && abs(panPos)>=40 && panMove*panPos>0 &&
+                elapsed in 42*MS..158*MS && now-cam.time<=75*MS && now-headAt<95*MS &&
+                !holdHead && !checkingPan
             val sustained=abs(counterArc)>=42 && priorCounter && yieldingPan &&
                 panMove*panPos>0 && panPos*body<0 && abs(panPos)>=30 &&
                 abs(panPos-head.right*gain)>=24 && abs(rate) in 18.0..90.0 &&
@@ -284,7 +301,7 @@ internal class Follower {
             // A held side glance can already be near the edge. Only interrupt it if the joint is falling behind.
             val approaching=outward && (projected>=40 || projected<=-65) &&
                 (abs(panPos-head.right*gain)>=20 || projected>=52 || projected<=-92)
-            if(sustained || approaching || abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
+            if(parkedAfterTurn || sustained || approaching || abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
                 (yieldingPan && abs(rate)>=220))){
                 if(yieldingPan && priorCounter && priorPanRate*rate>0 && !checkingPan)
                     lastSweep=cam.time
@@ -331,6 +348,15 @@ internal class Follower {
                         (panPos in -92.0..-70.0 && projected<=-92)))) &&
                 elapsed in 42*MS..235*MS && now-cam.time<=75*MS && now-headAt<95*MS &&
                 cam.feedbackEpoch==last.feedbackEpoch
+            if(parkedAfterTurn)requestChestHome=true
+            if(requestChestHome){
+                opticalCatch=false
+                returnReason=when{
+                    parkedAfterTurn->"parked after turn"
+                    returningLate->"optical lag"
+                    else->"approaching limit"
+                }
+            }
             priorPanRate=if(elapsed<=158*MS)rate else .0
             val u=cam.handleUp
             yieldingTilt=counter(bodyTilt?:.0,tiltMove,head.up,lastLook?.up)
@@ -431,7 +457,9 @@ internal class Follower {
             panPos*(bodyPan?:.0)<0 && abs(bodyPan?:.0)>=4 &&
             (yieldingPan || (abs(panMove)<1 && panPos in 52.0..63.0)) &&
             !yawWatch.timedOutWhileDriving(now)
-        if(lagging)requestChestHome=true
+        if(lagging && !requestChestHome){
+            requestChestHome=true;opticalCatch=false;returnReason="heading recovery"
+        }
         if (!checkingPan && !yawWatch.ok(yawError,yr,panMove,now,cam.time,!coastPan && needs(yawError,lastCommand.yaw),
                 fast,chest,yieldingPan || panSwing.unwinding(now),panIn)){
             if(lagging && !yawWatch.timedOut(now)){

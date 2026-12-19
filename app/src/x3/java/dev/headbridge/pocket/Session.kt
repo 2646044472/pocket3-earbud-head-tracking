@@ -501,7 +501,7 @@ internal class Session(val app:Application){
                 lastTurnHome=sentAt
                 checkpoint=null
                 home=HomeWindow(sentAt,p.feedbackEpoch)
-                android.util.Log.i("VelaSetup","Turn return: requested")
+                android.util.Log.i("VelaSetup","Turn return: requested "+follower.returnReason)
                 return
             }
             else if(!g.move(output,sentAt,stamp,p.time)){

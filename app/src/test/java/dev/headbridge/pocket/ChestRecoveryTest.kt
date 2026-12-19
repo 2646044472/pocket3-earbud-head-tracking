@@ -291,6 +291,29 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun stoppedHandleStillGetsOneOpportunityAfterObservedOpticalCatchUp(){
+        for(dir in listOf(-1,1))for(case in listOf("forward","glance","jam","stale","no optical travel")){
+            val f=Follower()
+            assertTrue(f.arm(pose(0,.0,.0,170.0),0,false,Response.CHEST))
+            fun feed(i:Int,joint:Double,body:Double,head:Double):Boolean{
+                val ms=i*100L
+                val p=pose(ms,-dir*joint,.0,170+dir*body).copy(jam=i==5 && case=="jam")
+                val now=ms*MS+if(i==5 && case=="stale")40*MS else 0L
+                val at=if(i==5 && case=="stale")now-110*MS else now
+                f.tick(Angles(head,.0),at,p,now,1.2)
+                return f.requestChestHome
+            }
+            // An excursion below the early native return band.
+            val end=if(case=="no optical travel")52.0 else 62.0
+            assertFalse(feed(1,19.0,21.0,.0))
+            assertFalse(feed(2,30.0,34.0,.0))
+            assertFalse(feed(3,39.0,46.0,.0))
+            assertFalse(feed(4,45.0,end,.0))
+            assertEquals(case,case=="forward",feed(5,45.0,end,if(case=="glance")26.0 else .0))
+            if(case=="forward")assertFalse(feed(6,45.0,end,.0))
+        }
+    }
+
     @Test fun fastTurnAcrossWrapDoesNotMaskJamStallOrBadOptics(){
         for(fault in listOf("jam","stall","jump")){
             val f=Follower()
