@@ -58,6 +58,7 @@ internal class Follower {
     var recovering=false
         private set
     private var priorLook:Angles?=null
+    private var priorPanRate=.0
     private var yieldingPan=false
     private var yieldingTilt=false
     private var lastHandle:Double?=null
@@ -76,7 +77,7 @@ internal class Follower {
         }
         zero = base
         priorLook=null;recovering=false;boostTilt=boost
-        yieldingPan=false
+        priorPanRate=.0;yieldingPan=false
         yieldingTilt=false
         coastSince=null;usedCoast=false
         yawTurnUntil=0L;tiltTurnUntil=0L
@@ -133,11 +134,20 @@ internal class Follower {
         if(elapsed<0)return stop(words.angleJump)
         // A joint can move faster than the lens when the body turns the
         // other way. Require consistent head, lens and handle samples.
-        fun plausible(travel:Double,body:Double?,look:Double,prior:Double?):Boolean{
+        // Gaze is relative to the handle. With delayed Wi-Fi it can change
+        // sharply when the handle catches up to the newer earbud sample.
+        // Require two fast, same-direction handle reports, counter-rotation
+        // and corroborating head motion. Keep optical and joint limits below.
+        fun continuingPan(body:Double,change:Double):Boolean =
+            yieldingPan && priorPanRate*sign(body)>180 && now-headAt<=65*MS &&
+            now-cam.time<=75*MS && abs(body)>elapsed*1.8e-7 &&
+            abs(change)<=7+elapsed*1.55e-7 && (body+change)*sign(body)>abs(body)*.25
+        fun plausible(travel:Double,body:Double?,look:Double,prior:Double?,pan:Boolean=false):Boolean{
             if(abs(travel)<=3.0+elapsed*2.8e-7)return true
             if(!mount || waitHeading || prior==null || body==null ||
                 elapsed !in 42*MS..158*MS || body*travel>=0)return false
-            return abs(wrap(look-prior))<=7+elapsed*7e-8 &&
+            val change=wrap(look-prior)
+            return (abs(change)<=7+elapsed*7e-8 || (pan && continuingPan(body,change))) &&
                 abs(body)<=4.5+elapsed*5.4e-7 && abs(body+travel)<=3+elapsed*1.8e-7 &&
                 abs(travel)<=4+elapsed*5.0e-7
         }
@@ -145,7 +155,7 @@ internal class Follower {
         val tiltMove=wrap(last.pitch-cam.pitch)
         val bodyPan=cam.handleYaw?.let{v->lastHandle?.let{wrap(v-it)}}
         val bodyTilt=cam.handleUp?.let{v->lastIncline?.let{wrap(v-it)}}
-        if(!plausible(panMove,bodyPan,head.right,priorLook?.right) ||
+        if(!plausible(panMove,bodyPan,head.right,priorLook?.right,true) ||
             !plausible(tiltMove,bodyTilt,head.up,priorLook?.up))return stop(words.angleJump)
         if(mount && !recovering)usedCoast=false
         if(mount && panPos< -CHEST_MAX_PAN && coastSince==null){
@@ -171,7 +181,7 @@ internal class Follower {
             // When the chest turns, native stabilization initially moves
             // the joint the other way. Give it room on this axis only.
             // Require measured counter-rotation in a fresh pair of reports.
-            fun counter(baseMotion:Double,travel:Double,look:Double,prior:Double?,shortEnd:Boolean=false):Boolean{
+            fun counter(baseMotion:Double,travel:Double,look:Double,prior:Double?,pan:Boolean=false,shortEnd:Boolean=false):Boolean{
                 if(!chest || waitHeading || abs(baseMotion)<.55 || abs(travel)<.45 ||
                     baseMotion*travel>=0 || abs(travel)>abs(baseMotion)*1.25+1.3)return false
                 if(elapsed<=190*MS)return true
@@ -187,15 +197,16 @@ internal class Follower {
                 // cannot add outward drive or extend the stall timeout.
                 if(shortEnd && abs(lookChange)<9.0 &&
                     abs(baseMotion)<=4.5+elapsed*3.2e-7 && abs(travel)<abs(baseMotion))return true
-                return abs(lookChange)<=7+elapsed*7e-8 &&
+                return (abs(lookChange)<=7+elapsed*7e-8 || (pan && continuingPan(baseMotion,lookChange))) &&
                     abs(baseMotion)<=4.5+elapsed*5.4e-7 &&
                     abs(travel+baseMotion)<=3+elapsed*1.8e-7
             }
             // Native follow keeps unwinding after a handle turn. When the
             // wearer is looking forward, do not race it back to center.
             if(abs(body)>2 && elapsed<=190*MS)yawTurnUntil=cam.time+420*MS
-            yieldingPan=counter(body,panMove,head.right,lastLook?.right,
+            yieldingPan=counter(body,panMove,head.right,lastLook?.right,true,
                 panPos in 54.0..63.0 && panMove>0 && yieldingPan)
+            priorPanRate=if(mount && elapsed in 42*MS..158*MS)body*1e9/elapsed else .0
             val u=cam.handleUp
             yieldingTilt=counter(bodyTilt?:.0,tiltMove,head.up,lastLook?.up)
             if(abs(bodyTilt?:.0)>2 && elapsed<=190*MS)
@@ -249,9 +260,9 @@ internal class Follower {
              (panSlowing && abs(panPos)>5 && abs(yawError)>8))
         val tiltIn=mount && sweep && abs(tiltPos)>=12 && tiltPos*upError<0 &&
             (yieldingTilt || tiltSwing.decelerating(now))
-        if (!yawWatch.ok(yawError,yr,now,cam.time,!coastPan && needs(yawError,lastCommand.yaw),
+        if (!yawWatch.ok(yawError,yr,panMove,now,cam.time,!coastPan && needs(yawError,lastCommand.yaw),
                 fast,chest,yieldingPan || panSwing.unwinding(now),panIn))return stop(words.panUnexpected)
-        if (!yawOnly && !pitchWatch.ok(upError,pu,now,cam.time,!coastTilt && needs(upError,lastCommand.pitch,true),
+        if (!yawOnly && !pitchWatch.ok(upError,pu,tiltMove,now,cam.time,!coastTilt && needs(upError,lastCommand.pitch,true),
                 fast,chest,yieldingTilt || tiltSwing.unwinding(now),tiltIn))return stop(words.tiltUnexpected)
         val maxChange = (dt*response.slew).roundToInt().coerceIn(1,80)
         fun axis(error: Double, old: Int, cap: Int, lead:Double,tilt:Boolean): Int {
@@ -367,7 +378,7 @@ internal class Follower {
         }
         private var replies=0
         private var lastFrame=0L
-        fun ok(error: Double,pos: Double,now: Long,frame:Long,needed:Boolean,fast:Boolean,chest:Boolean,yielding:Boolean,returning:Boolean): Boolean {
+        fun ok(error: Double,pos: Double,step:Double,now: Long,frame:Long,needed:Boolean,fast:Boolean,chest:Boolean,yielding:Boolean,returning:Boolean): Boolean {
             brake=false
             val wanted=if (error>0) 1 else -1
             // Only actual drive time counts toward a stall. The mount may
@@ -424,11 +435,15 @@ internal class Follower {
                 if(opposedAt==0L){opposedAt=frame;opposedPos=pos;return true}
                 if(frame<=opposedAt)return true
                 val drift=(pos-opposedPos)*wanted
+                // A small residual can settle off the original baseline.
+                // Check the latest independent interval while still neutral.
+                val settled=chest && frame-opposedAt in 175*MS until 270*MS &&
+                    drift>=-1.5 && step*wanted>=-.1
                 // Two successive reports can describe one chest bounce.
                 // Stay neutral until it settles, never extend the 270 ms window.
-                if(drift< -1.0 && frame-opposedAt>=(if(chest)175 else 90)*MS)return false
+                if(!settled && drift< -1.0 && frame-opposedAt>=(if(chest)175 else 90)*MS)return false
                 if(frame-opposedAt>=270*MS)return false
-                if(drift>=-.45 && frame-opposedAt>=70*MS){
+                if(settled || drift>=-.45 && frame-opposedAt>=70*MS){
                     baseline=pos;opposedAt=0L
                 }
                 return true

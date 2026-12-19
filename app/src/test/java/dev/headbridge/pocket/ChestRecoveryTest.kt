@@ -132,6 +132,29 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun fastTurnAcrossWrapDoesNotMaskJamStallOrBadOptics(){
+        for(fault in listOf("jam","stall","jump")){
+            val f=Follower()
+            assertTrue(f.arm(pose(0,.0,.0,170.0),0,false,Response.CHEST))
+            fun step(t:Long,yaw:Double,body:Double,look:Double,jam:Boolean=false)=
+                f.tick(Angles(look,.0),t*MS,pose(t,yaw,.0,body).copy(jam=jam),t*MS,1.0)
+            step(100,-24.0,210.0,28.0)
+            step(200,-56.0,260.0,10.0)
+            assertTrue(f.active)
+            when(fault){
+                "jam"->assertEquals(Stick.ZERO,step(300,-66.0,290.0,.0,true))
+                "jump"->assertEquals(Stick.ZERO,step(300,-100.0,280.0,.0))
+                else->for(i in 3L..20L)step(i*100,-56.0,260.0,.0)
+            }
+            assertFalse(f.active)
+            assertEquals(when(fault){
+                "jam"->words.blocked
+                "jump"->words.angleJump
+                else->words.panUnexpected
+            },f.state)
+        }
+    }
+
     @Test fun skippedReportCannotExcuseAnUnrelatedReverse(){
         for(dir in listOf(-1.0,1.0)){
             val f=Follower()

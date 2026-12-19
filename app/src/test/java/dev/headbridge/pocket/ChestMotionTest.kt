@@ -17,6 +17,7 @@ class ChestMotionTest {
         var outside=0
         var hard=0
         var coasting=0
+        var lastOutsideFiveMs=0
         var peak=0.0
         var worstReturn=.0
         var worstHeld=.0
@@ -54,6 +55,24 @@ class ChestMotionTest {
         assertTrue(r.outside>0 && r.coasting>0)
         assertTrue(r.failures.toString(),r.failures.isEmpty())
         assertEquals(0,r.hard)
+        assertTrue("forward "+r.worstReturn,r.worstReturn<3)
+        assertTrue("side "+r.worstHeld,r.worstHeld<3)
+    }
+
+    @Test fun rapidHalfTurns(){
+        val r=Result()
+        for(duration in listOf(900,750,640,560))
+        for(lag in listOf(10,45,80))for(native in listOf(.16,.30))
+        for(sign in listOf(-1,1))for(motor in listOf(.16,.24,.31))
+        for(neck in listOf(-33.0,.0,29.0)){
+            run(r,180,duration,lag,native,sign,motor,neck,true)
+        }
+        println("Last outside 5 degrees (ms)="+r.lastOutsideFiveMs+" Half turns runs="+r.runs+" stops="+r.failures+" outside="+r.outside+
+            " coastReports="+r.coasting+" hard="+r.hard+" peak="+r.peak+
+            " settled="+r.worstReturn+" side="+r.worstHeld)
+        assertTrue(r.failures.toString(),r.failures.isEmpty())
+        assertEquals(0,r.hard)
+        assertTrue("catch-up "+r.lastOutsideFiveMs,r.lastOutsideFiveMs<3500)
         assertTrue("forward "+r.worstReturn,r.worstReturn<3)
         assertTrue("side "+r.worstHeld,r.worstHeld<3)
     }
@@ -153,6 +172,11 @@ class ChestMotionTest {
             }
             if(t==nextDrive){applied=ordered;nextDrive+=rand.nextInt(50,59)}
             r.peak=max(r.peak,abs(yaw))
+            if(full && degrees==180 && (t<=7100 || t>=reverse) &&
+                max(abs(yaw-relative),abs(tilt-13.2*nod))>5){
+                val sinceEnd=t-(if(t>=reverse)reverse else 850)-duration
+                r.lastOutsideFiveMs=max(r.lastOutsideFiveMs,sinceEnd)
+            }
             if(t in inspect)r.worstHeld=max(r.worstHeld,max(abs(yaw-relative),abs(tilt-13.2*nod)))
             if(t>end-600)r.worstReturn=max(r.worstReturn,max(abs(yaw),abs(tilt)))
         }

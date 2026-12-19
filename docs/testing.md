@@ -1,5 +1,7 @@
 # Testing without devices
 
+In 0.7.8, ChestMotionTest.rapidHalfTurns simulates 432 half-turns and returns with a missed report, 10–80 ms of lag and 560–900 ms turns. The old controller stopped in 23 cases. The updated controller completed all cases. The last simulated error above 5 degrees was 3,086 ms after the turn. This timing is specific to the synthetic motors. ChestRecoveryTest also injects a jam, stalled joint and inconsistent optical motion across the heading wrap.
+
 [Home](../README.md) · [Contributing](../CONTRIBUTING.md)
 
 No phone, earbuds or camera are needed for these checks. Only the last section starts an Android app, on a disposable emulator. It uses synthetic motion and camera data. One JVM test also checks three published Pocket 3 feedback samples from [OpenPocketCine #621](https://github.com/erik-sutton95/OpenPocketCine/issues/621#issuecomment-6557285559).

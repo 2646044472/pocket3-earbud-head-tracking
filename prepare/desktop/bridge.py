@@ -209,7 +209,7 @@ class Usb:
         expected = digest(apk)
         if self.apk_digest() == expected:
             self.message(
-                ui("Vela 0.7.7 is up to date.", "已是 Vela 0.7.7，无需重复安装。")
+                ui("Vela 0.7.8 is up to date.", "已是 Vela 0.7.8，无需重复安装。")
             )
             return
         if self.state() not in {"absent", "finished", "partial"}:

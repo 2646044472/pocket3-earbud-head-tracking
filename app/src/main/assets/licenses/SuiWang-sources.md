@@ -1,4 +1,4 @@
-# Vela 0.7.7 references and licenses
+# Vela 0.7.8 references and licenses
 
 Vela builds on SuiWang and remains an independent project. It has no affiliation with OPPO, DJI, Xiaomi or the projects cited here.
 
