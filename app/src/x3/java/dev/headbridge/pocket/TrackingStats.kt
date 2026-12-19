@@ -8,7 +8,7 @@ import kotlin.math.sqrt
 /** Only counters and the last sample are held in memory. No motion history
  * or device identity is persisted or exported. A feedback sample is counted
  * once, irrespective of how many controller ticks used it. */
-internal class TrackingStats(private val start:Long,private val profile:Response,private val gain:Double,private val boost:Boolean=false){
+internal class TrackingStats(private val start:Long,private val profile:Response,private val gain:Double,private val boost:Boolean=false,private val chestPan:Double=gain){
     private var lastTick=start
     private var lastFeedback=0L
     private var waiting=false
@@ -71,7 +71,7 @@ internal class TrackingStats(private val start:Long,private val profile:Response
 
     fun summary(now:Long):String=buildString {
         val end=if(finished==0L)now else finished
-        appendLine(String.format(Locale.ROOT,words.trackingInfo,profile.caption,gain,(end-start).coerceAtLeast(0)*1e-9))
+        appendLine(String.format(Locale.ROOT,words.trackingInfo,profile.caption,panGain(gain,profile,chestPan),(end-start).coerceAtLeast(0)*1e-9))
         if(profile==Response.CHEST){
             val ratio=String.format(Locale.ROOT,"%.2f×",tiltGain(gain,profile,boost))
             appendLine(if(words.english)"Tilt $ratio  ·  Back in frame $returns times"

@@ -143,6 +143,10 @@ internal class Session(val app:Application){
         private set
     var pitchPlus=prefs.getBoolean("velaPitchPlus",true)
         private set
+    var chestPan=prefs.getFloat("velaPanGain",(gainFor(Response.CHEST)+.05).toFloat())
+        .takeIf{it in .3f..1.30f}?.let{kotlin.math.round(it.toDouble()*20)/20}?:1.0
+        private set
+    val horizontalGain get()=panGain(gain,response,chestPan)
     val verticalGain get()=tiltGain(gain,response,pitchPlus)
     var reverseYaw=prefs.getBoolean("x3ReverseYaw",false)
         private set
@@ -214,7 +218,7 @@ internal class Session(val app:Application){
         cameraReady -> words.cameraLive
         else -> camera?.feedbackIssue?:cameraMessage
     }
-    val nearCenter get()=current?.let{abs(it.right*gain)<12 && abs(it.up*verticalGain)<10}==true
+    val nearCenter get()=current?.let{abs(it.right*horizontalGain)<12 && abs(it.up*verticalGain)<10}==true
     val guide:String get()=when{
         reconnecting->if(words.english)"Motion paused. Will resume only if the same center is verified."
             else "云台已暂停，核对原来的零点后自动继续"
@@ -488,7 +492,7 @@ internal class Session(val app:Application){
             val p=motionPose
             val stamp=stream.last?.time?:0L
             val sentAt=System.nanoTime()
-            val output=follower.tick(angle,stamp,p,sentAt,gain,usesMount && !mountReady,chest.returningForward)
+            val output=follower.tick(angle,stamp,p,sentAt,gain,usesMount && !mountReady,chest.returningForward,chestPan)
             val basePose=origin
             if(active && p!=null && basePose!=null)stats?.update(sentAt,stamp,p.time,follower.smoothed,
                 Angles(p.yaw-basePose.yaw,wrap(basePose.pitch-p.pitch)),follower.waitingForSample,follower.recovering)
@@ -521,7 +525,7 @@ internal class Session(val app:Application){
             }
         }else if(angle!=null){
             val step=if(previewAt==0L).035 else (now-previewAt)*1e-9
-            preview=previewFilter.update(followTarget(angle,gain,false,response,pitchPlus),step,response,stream.last?.time)
+            preview=previewFilter.update(followTarget(angle,gain,false,response,pitchPlus,chestPan=chestPan),step,response,stream.last?.time)
             previewAt=now
         }else if(previewAt!=0L)resetPreview()
     }
@@ -776,14 +780,15 @@ internal class Session(val app:Application){
         return true
     }
 
-    fun configure(g:Double,r:Response,horizontal:Boolean,vertical:Boolean,bg:Boolean,boost:Boolean=pitchPlus) {
+    fun configure(g:Double,r:Response,horizontal:Boolean,vertical:Boolean,bg:Boolean,boost:Boolean=pitchPlus,pan:Double=chestPan) {
         if(busy || !g.isFinite())return
         if(response!=r)chest.reset()
+        if(r==Response.CHEST && pan.isFinite())chestPan=pan.coerceIn(.3,1.30)
         pitchPlus=boost
         gain=g.coerceIn(.3,1.2);response=r;reverseYaw=horizontal;reversePitch=vertical;background=bg
         prefs.edit().putFloat(if(r==Response.CHEST)"velaChestGain" else "velaGain",gain.toFloat()).putBoolean("x3ReverseYaw",reverseYaw)
             .putBoolean("x3ReversePitch",reversePitch).putString("velaProfile",r.name)
-            .putBoolean("background",bg).putBoolean("velaPitchPlus",pitchPlus).apply()
+            .putBoolean("background",bg).putFloat("velaPanGain",chestPan.toFloat()).putBoolean("velaPitchPlus",pitchPlus).apply()
         alert=""
         resetPreview()
         wake()
@@ -862,7 +867,7 @@ internal class Session(val app:Application){
         origin=base
         checkpoint=null;reconnectCount=0;recoveredCamera=0;lastControl=t
         angleHistory.clear()
-        stats=TrackingStats(t,response,gain,pitchPlus)
+        stats=TrackingStats(t,response,gain,pitchPlus,chestPan)
         report?.stage(words.trackingStarted)
         alert=""
     }

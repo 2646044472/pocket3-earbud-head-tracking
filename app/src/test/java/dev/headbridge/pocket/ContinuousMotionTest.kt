@@ -9,7 +9,7 @@ class ContinuousMotionTest {
         var failed=0
         var homes=0
         var worst=.0
-        for(pattern in 0..4)for(dir in listOf(-1,1))
+        for(panGain in listOf(1.2,1.25,1.30))for(pattern in 0..4)for(dir in listOf(-1,1))
         for(hz in listOf(2.6,3.1,3.5))for(lag in listOf(20,70))for(phase in 0..3){
             val mount=ChestReference()
             val f=Follower()
@@ -86,7 +86,7 @@ class ContinuousMotionTest {
                         else->f.stop("home")
                     }
                 }
-                stick=f.tick(gaze,h*MS,p,now,1.2,mount.waiting,mount.returningForward)
+                stick=f.tick(gaze,h*MS,p,now,1.2,mount.waiting,mount.returningForward,panGain)
                 if(!f.active || mount.failed(now)){
                     if(++failed<=8)println("Failed $pattern $dir $hz $lag $phase t=$t pan=$pan tilt=$tilt fault="+f.panFault+" "+f.state)
                     break
@@ -98,7 +98,7 @@ class ContinuousMotionTest {
                     home=HomeWindow(now,p.feedbackEpoch)
                     stick=Stick.ZERO
                 }
-                if(t>=10500)worst=max(worst,max(abs(pan-dir*24.0),abs(tilt-7.92)))
+                if(t>=10500)worst=max(worst,max(abs(pan-dir*20*panGain),abs(tilt-7.92)))
             }
             assertNull("incomplete return",home)
         }

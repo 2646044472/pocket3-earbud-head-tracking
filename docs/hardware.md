@@ -1,4 +1,4 @@
-# Hardware guide · Vela 0.7.14
+# Hardware guide · Vela 0.7.15
 
 The handle is the chest reference. A sustained slower sweep with measured optical lag can also request native return. While the handle is still turning and an acknowledged return remains near forward, the controller can wait with drive released for up to 12 seconds in total. Re-entry still requires measured center. Horizontal target travel tapers between 70 and 124 degrees of relative yaw.
 

@@ -8,17 +8,20 @@ internal data class Stick(val pitch: Int = 1024, val yaw: Int = 1024) {
     fun payload() = byteArrayOf(pitch.toByte(),(pitch shr 8).toByte(),0,0,yaw.toByte(),(yaw shr 8).toByte(),0,0x80.toByte(),0x22,0)
 }
 
+internal fun panGain(gain:Double,mode:Response,chestPan:Double)=
+    if(mode==Response.CHEST && chestPan in .3..1.30)chestPan else gain
+
 internal fun tiltGain(gain:Double,mode:Response,boost:Boolean)=
     if(mode==Response.CHEST && boost)gain*1.10 else gain
 
 /** Limit both sides of the asymmetric travel. Fade behind the wearer to
  * avoid a +180/-180 snap. Preserve gaze inside the usable framing window. */
 internal fun followTarget(head:Angles,gain:Double,yawOnly:Boolean,mode:Response=Response.NORMAL,
-                          boost:Boolean=false,base:CameraPose?=null):Angles {
+                          boost:Boolean=false,base:CameraPose?=null,chestPan:Double=gain):Angles {
     val u=if(mode==Response.CHEST)((abs(head.right)-70.0)/54.0).coerceIn(0.0,1.0) else .0
     val pan=mode.panLimit*(1-u*u*(3-2*u))
     val tilt=mode.tiltLimit
-    val right=(head.right*gain).coerceIn(-pan,pan)
+    val right=(head.right*panGain(gain,mode,chestPan)).coerceIn(-pan,pan)
     val up=if(yawOnly).0 else (head.up*tiltGain(gain,mode,boost)).coerceIn(-tilt,tilt)
     if(mode!=Response.CHEST || base==null)return Angles(right,up)
     // Keeping an off-centre composition cannot move the safe framing
@@ -138,7 +141,7 @@ internal class Follower {
         return Stick.ZERO
     }
 
-    fun tick(head: Angles?, headAt: Long, cam: CameraPose?, now: Long, gain: Double, waitHeading:Boolean=false,returnForward:Boolean=false): Stick {
+    fun tick(head: Angles?, headAt: Long, cam: CameraPose?, now: Long, gain: Double, waitHeading:Boolean=false,returnForward:Boolean=false,chestPan:Double=gain): Stick {
         requestChestHome=false;returnReason=""
         val origin=zero ?: return Stick.ZERO
         if (now-lastTick !in 0..LEASE) return stop(words.controlStalled)
@@ -146,6 +149,7 @@ internal class Follower {
         if (cam==null || !cam.valid(now)) return stop(if (cam?.jam==true) words.blocked else words.feedbackLost)
         if (gain !in 0.3..1.2 || !head.right.isFinite() || !head.up.isFinite() ||
             abs(head.right)>(if(response==Response.CHEST)180 else if(response.fast)135 else 85)) return stop(words.outsideRange)
+        val horizontalGain=panGain(gain,response,chestPan)
         val yr = cam.yaw-origin.yaw
         val pu = wrap(origin.pitch-cam.pitch)
         val chest=response==Response.CHEST
@@ -289,7 +293,7 @@ internal class Follower {
                 !holdHead && !checkingPan
             val sustained=abs(counterArc)>=42 && priorCounter && yieldingPan &&
                 panMove*panPos>0 && panPos*body<0 && abs(panPos)>=30 &&
-                abs(panPos-head.right*gain)>=24 && abs(rate) in 18.0..90.0 &&
+                abs(panPos-head.right*horizontalGain)>=24 && abs(rate) in 18.0..90.0 &&
                 elapsed in 42*MS..158*MS && now-cam.time<=75*MS && now-headAt<95*MS
             val returningLate=sustained && opticalStep*body>0 && abs(opticalStep)>=.6 &&
                 (panPos in 39.0..63.0 || panPos in -126.0..-39.0) &&
@@ -300,7 +304,7 @@ internal class Follower {
             val projected=if(outward)panPos+panMove*(100.0*MS/elapsed) else panPos
             // A held side glance can already be near the edge. Only interrupt it if the joint is falling behind.
             val approaching=outward && (projected>=40 || projected<=-65) &&
-                (abs(panPos-head.right*gain)>=20 || projected>=52 || projected<=-92)
+                (abs(panPos-head.right*horizontalGain)>=20 || projected>=52 || projected<=-92)
             if(parkedAfterTurn || sustained || approaching || abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
                 (yieldingPan && abs(rate)>=220))){
                 if(yieldingPan && priorCounter && priorPanRate*rate>0 && !checkingPan)
@@ -320,7 +324,7 @@ internal class Follower {
                 val delta=lastLook?.let{abs(wrap(head.right-it.right))}
                 // A near-limit target is expensive to reverse if the
                 // earbuds report an older heading. Smaller glances stay live.
-                val nearEdge=abs(head.right)>=min(38.0,response.panLimit/gain)
+                val nearEdge=abs(head.right)>=min(38.0,response.panLimit/horizontalGain)
                 if(blendAt==null && nearEdge && stableYawSince==null)awaitingYaw=true
                 if(abs(head.right)>100 || (delta!=null && delta>12+elapsed*1.8e-7)){
                     awaitingYaw=true;stableYawSince=null
@@ -395,7 +399,7 @@ internal class Follower {
                 }
             }
         }
-        val gazeTarget=followTarget(if(holdHead)Angles(.0,.0) else head,gain,yawOnly,response,boostTilt,origin)
+        val gazeTarget=followTarget(if(holdHead)Angles(.0,.0) else head,gain,yawOnly,response,boostTilt,origin,chestPan)
         if(blendAt?.let{now-it>=190*MS}==true){bodyPriorityAt=null;blendAt=null;awaitingYaw=false}
         if(chest && returnForward){
             bodyPriorityAt=cam.time

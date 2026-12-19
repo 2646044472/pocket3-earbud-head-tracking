@@ -150,6 +150,23 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun widerPanKeepsPitchAndMechanicalWindow(){
+        for(dir in listOf(-1,1))for(mode in Response.entries){
+            val h=Angles(20.0*dir,15.0)
+            val expected=if(mode==Response.CHEST)25.0 else 24.0
+            val prior=followTarget(h,1.2,false,mode,true)
+            val next=followTarget(h,1.2,false,mode,true,chestPan=1.25)
+            assertEquals(expected*dir,next.right,.001)
+            assertEquals(prior.up,next.up,.001)
+            val p=pose(0,.0,.0)
+            val f=Follower()
+            assertTrue(f.arm(p,0,false,mode,boost=true))
+            f.tick(h,30*MS,p,30*MS,1.2,chestPan=1.25)
+            assertEquals(next,f.target)
+            assertTrue(abs(followTarget(Angles(65.0*dir,.0),1.2,false,mode,true,chestPan=1.25).right)<=mode.panLimit)
+        }
+    }
+
     @Test fun impossibleNeckAngleDoesNotAimAtTheStop(){
         for(dir in listOf(-1,1)){
             val base=pose(0,.0,.0)
