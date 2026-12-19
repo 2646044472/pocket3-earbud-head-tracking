@@ -59,6 +59,10 @@ internal class Follower {
         private set
     private var priorLook:Angles?=null
     private var bodyPriorityAt:Long?=null
+    private var blendAt:Long?=null
+    private var invalidTiltAt:Long?=null
+    private var firstGoodHead:Long?=null
+    val centeringChest get()=active && bodyPriorityAt!=null && blendAt==null
     private var priorPanRate=.0
     private var yieldingPan=false
     private var yieldingTilt=false
@@ -78,6 +82,7 @@ internal class Follower {
         }
         zero = base
         priorLook=null;recovering=false;boostTilt=boost
+        blendAt=null;invalidTiltAt=null;firstGoodHead=null
         bodyPriorityAt=null;priorPanRate=.0;yieldingPan=false
         yieldingTilt=false
         coastSince=null;usedCoast=false
@@ -111,7 +116,7 @@ internal class Follower {
         if (head==null || now-headAt !in 0..HEAD_TTL) return stop(words.motionLost)
         if (cam==null || !cam.valid(now)) return stop(if (cam?.jam==true) words.blocked else words.feedbackLost)
         if (gain !in 0.3..1.2 || !head.right.isFinite() || !head.up.isFinite() ||
-            abs(head.right)>(if(response==Response.CHEST)180 else if(response.fast)135 else 85) || abs(head.up)>(if(response.fast)75 else 65)) return stop(words.outsideRange)
+            abs(head.right)>(if(response==Response.CHEST)180 else if(response.fast)135 else 85)) return stop(words.outsideRange)
         val yr = cam.yaw-origin.yaw
         val pu = wrap(origin.pitch-cam.pitch)
         val chest=response==Response.CHEST
@@ -131,6 +136,22 @@ internal class Follower {
             abs(tiltPos)>CHEST_MAX_TILT
             else abs(yr)>response.panLimit+6 || abs(pu)>response.tiltLimit+6
         if(outside)return stop(words.outsideLimits)
+        // A transient extreme relative pitch can occur across two sensor
+        // clocks. Never steer from it. Require two distinct good samples.
+        if(abs(head.up)>(if(response.fast)75 else 65)){
+            if(!mount || waitHeading)return stop(words.outsideRange)
+            if(invalidTiltAt==null)invalidTiltAt=now
+            firstGoodHead=null
+        }
+        invalidTiltAt?.let { since ->
+            if(now-since>=800*MS || !mount)return stop(words.outsideRange)
+            if(abs(head.up)<=70 && now-headAt<65*MS){
+                val first=firstGoodHead
+                if(first==null)firstGoodHead=headAt
+                else if(headAt>first)invalidTiltAt=null
+            }else firstGoodHead=null
+        }
+        val holdHead=invalidTiltAt!=null
         recovering=mount && (abs(panPos)>response.panLimit+1 || abs(tiltPos)>response.tiltLimit+1)
         if(elapsed<0)return stop(words.angleJump)
         // A joint can move faster than the lens when the body turns the
@@ -211,7 +232,18 @@ internal class Follower {
             // A single fast stabilized sweep or two consistent handle steps.
             // Refresh during repeated turns, never from a duplicate packet.
             if(abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
-                (yieldingPan && abs(rate)>=220)))bodyPriorityAt=cam.time
+                (yieldingPan && abs(rate)>=220))){
+                bodyPriorityAt=cam.time
+                blendAt=null
+            }
+            // A timer alone cannot tell whether a lagging lens caught up.
+            // Require fresh joint feedback near or crossing physical forward.
+            val sweepAt=bodyPriorityAt
+            if(sweepAt!=null && blendAt==null && mount && !waitHeading && !holdHead &&
+                elapsed in 42*MS..235*MS && now-cam.time<=75*MS &&
+                cam.time-sweepAt>=100*MS && abs(rate)<160 &&
+                (abs(panPos)<=8 || panPos*(panPos-panMove)<=0))
+                blendAt=max(cam.time,sweepAt+120*MS)
             priorPanRate=if(elapsed<=158*MS)rate else .0
             val u=cam.handleUp
             yieldingTilt=counter(bodyTilt?:.0,tiltMove,head.up,lastLook?.up)
@@ -231,22 +263,27 @@ internal class Follower {
         lastCam=cam
         val dt=(now-lastTick)*1e-9
         lastTick=now
-        val gazeTarget=followTarget(head,gain,yawOnly,response,boostTilt,origin)
-        // Center on the calibrated chest direction during a turn. Blend
-        // back to the live neck angle, leaving pitch and both zeros intact.
-        val turn=bodyPriorityAt
-        target=if(mount && turn!=null && now-turn<380*MS){
-            val u=((now-turn-120*MS)/(260.0*MS)).coerceIn(.0,1.0)
-            gazeTarget.copy(right=gazeTarget.right*u*u*(3-2*u))
+        val gazeTarget=followTarget(if(holdHead)Angles(.0,.0) else head,gain,yawOnly,response,boostTilt,origin)
+        val blend=blendAt
+        if(blend!=null && now-blend>=260*MS){bodyPriorityAt=null;blendAt=null}
+        val returning=bodyPriorityAt!=null
+        val forward=-wrap(origin.yaw)
+        target=if(returning){
+            val u=if(blend==null).0 else ((now-blend)/(260.0*MS)).coerceIn(.0,1.0)
+            gazeTarget.copy(right=forward+(gazeTarget.right-forward)*u*u*(3-2*u))
         }else gazeTarget
         val fast=response.fast
         // Stop driving on a missed telemetry cycle. A new sample within
         // the original lease deadlines can continue the same session.
         waitingForSample=chest && (waitHeading || now-cam.time>=175*MS || now-headAt>=95*MS)
-        if(waitingForSample || coastSince!=null){
+        if(waitingForSample || coastSince!=null || (holdHead && !centeringChest)){
             panRate.reset();tiltRate.reset()
             lastCommand=Stick.ZERO
             return Stick.ZERO
+        }
+        if(centeringChest && smoothed.right!=forward){
+            filter.reset(smoothed.copy(right=forward))
+            panRate.reset()
         }
         filter.update(target,dt,response,headAt)
         val yawLead=if(fast)panRate.extra(target.right,headAt,now,smoothed.right-yr) else 0.0
@@ -260,9 +297,9 @@ internal class Follower {
             val coast=if(tilt && chest).78 else response.coast
             return abs(error)>if(old==1024)engage else coast
         }
-        val coastPan=chest && ((now<yawTurnUntil && abs(smoothed.right)<2.1 && abs(panPos)<20) ||
+        val coastPan=chest && ((!centeringChest && now<yawTurnUntil && abs(smoothed.right)<2.1 && abs(panPos)<20) ||
             panSwing.closing(yawError,now))
-        val coastTilt=chest && ((now<tiltTurnUntil && abs(smoothed.up)<1.15 && abs(tiltPos)<12) ||
+        val coastTilt=holdHead || chest && ((now<tiltTurnUntil && abs(smoothed.up)<1.15 && abs(tiltPos)<12) ||
             tiltSwing.closing(upError,now))
         // Do not yield all the way to a stop. A fresh counter-rotation can
         // warrant an inward correction before native follow has caught up.

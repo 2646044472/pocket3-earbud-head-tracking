@@ -1,4 +1,4 @@
-# Hardware guide · Vela 0.7.8
+# Hardware guide · Vela 0.7.9
 
 [Home](../README.md) · [中文指南](zh.md) · [Tests](testing.md)
 

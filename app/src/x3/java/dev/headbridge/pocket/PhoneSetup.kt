@@ -9,7 +9,7 @@ import rikka.shizuku.Shizuku
 internal class PhoneSetup(private val app:Context,private val tell:(String)->Unit) {
     private val ui=Handler(Looper.getMainLooper())
     private val args=Shizuku.UserServiceArgs(ComponentName(app,EarSetupService::class.java))
-        .tag("vela.ear").daemon(false).version(34).processNameSuffix("earSetup")
+        .tag("vela.ear").daemon(false).version(35).processNameSuffix("earSetup")
     private var listener:ServiceConnection?=null
     private var waiting=false
     val launching get()=listener!=null || waiting

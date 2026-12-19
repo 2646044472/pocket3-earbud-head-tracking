@@ -217,6 +217,8 @@ internal class Session(val app:Application){
             else "精校已保留，重新连接后请面朝前方点回正"
         usesMount && cameraReady && centered && stream.calibrated && !mountReady ->
             if(chest.failed(System.nanoTime()))words.mountLost else words.mountWaiting
+        active && follower.centeringChest ->
+            if(words.english)"Returning to chest heading" else "急转中 · 正在追回胸口方向"
         active && follower.recovering ->
             if(words.english)"Following back into frame" else "正在平稳追回当前视角"
         active && response.fast && (abs(follower.target.right)>=response.panLimit || abs(follower.target.up)>=response.tiltLimit) ->

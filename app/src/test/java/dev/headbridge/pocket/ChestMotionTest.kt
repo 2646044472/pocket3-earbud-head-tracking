@@ -59,6 +59,21 @@ class ChestMotionTest {
         assertTrue("side "+r.worstHeld,r.worstHeld<3)
     }
 
+    @Test fun rapidHalfTurnsAtMaxGain(){
+        val r=Result()
+        for(duration in listOf(900,750,640,560))
+        for(lag in listOf(10,45,80))for(native in listOf(.16,.30))
+        for(sign in listOf(-1,1))for(motor in listOf(.16,.24,.31))
+        for(neck in listOf(-33.0,.0,29.0))
+            run(r,180,duration,lag,native,sign,motor,neck,true,1.2)
+        println("Max gain runs="+r.runs+" stops="+r.failures+" hard="+r.hard+
+            " settled="+r.worstReturn+" side="+r.worstHeld+" catch="+r.lastOutsideFiveMs)
+        assertTrue(r.failures.toString(),r.failures.isEmpty())
+        assertEquals(0,r.hard)
+        assertTrue(r.worstReturn<3 && r.worstHeld<3)
+        assertTrue("catch-up "+r.lastOutsideFiveMs,r.lastOutsideFiveMs<4000)
+    }
+
     @Test fun rapidHalfTurns(){
         val r=Result()
         for(duration in listOf(900,750,640,560))
@@ -78,7 +93,7 @@ class ChestMotionTest {
     }
 
     private fun run(r:Result,degrees:Int,duration:Int,lag:Int,native:Double,dir:Int,motor:Double,
-                    neck:Double,full:Boolean=false){
+                    neck:Double,full:Boolean=false,gain:Double=1.0){
         val seed=++r.runs
         val rand=Random(675+seed)
         val anchor=Rotation.IDENTITY
@@ -155,7 +170,7 @@ class ChestMotionTest {
                 mount.update(anchor,sample,at)
                 val h=x3.last!!
                 val gaze=mount.relative(h.q.angles(),h.time,mount.sampleTime?.let{x3.at(it)?.angles()})
-                ordered=follower.tick(gaze,h.time,sample,at,1.0,mount.waiting)
+                ordered=follower.tick(gaze,h.time,sample,at,gain,mount.waiting)
                 if(!follower.active || mount.failed(at)){
                     if(r.failures.values.sum()<12)println("Turning failure $seed at $t body=$body neck=$neck yaw=$yaw tilt=$tilt sample=$sample gaze=$gaze lag=$lag motor=$motor native=$native "+follower.state)
                     r.failures[follower.state]=1+(r.failures[follower.state]?:0)
@@ -173,11 +188,11 @@ class ChestMotionTest {
             if(t==nextDrive){applied=ordered;nextDrive+=rand.nextInt(50,59)}
             r.peak=max(r.peak,abs(yaw))
             if(full && degrees==180 && (t<=7100 || t>=reverse) &&
-                max(abs(yaw-relative),abs(tilt-13.2*nod))>5){
+                max(abs(yaw-relative*gain),abs(tilt-13.2*nod*gain))>5){
                 val sinceEnd=t-(if(t>=reverse)reverse else 850)-duration
                 r.lastOutsideFiveMs=max(r.lastOutsideFiveMs,sinceEnd)
             }
-            if(t in inspect)r.worstHeld=max(r.worstHeld,max(abs(yaw-relative),abs(tilt-13.2*nod)))
+            if(t in inspect)r.worstHeld=max(r.worstHeld,max(abs(yaw-relative*gain),abs(tilt-13.2*nod*gain)))
             if(t>end-600)r.worstReturn=max(r.worstReturn,max(abs(yaw),abs(tilt)))
         }
         if(escaped)r.outside++

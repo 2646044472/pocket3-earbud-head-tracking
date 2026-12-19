@@ -132,6 +132,44 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun waitForRealReturnThroughPitchSpikeAtMaxGain(){
+        for(sign in listOf(-1,1)){
+            val f=Follower()
+            assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST,boost=true))
+            val pan=listOf(0,16,32,48,56,54,48,42,36,30,24,16,6,2,0,0)
+            for((i,j) in pan.withIndex()){
+                val t=i*100L
+                val p=pose(t,-sign*j.toDouble(),.0,sign*min(i,4)*26.0)
+                val up=if(i in 3..6)82.0 else 6.0
+                val cmd=f.tick(Angles(-sign*25.0,up),t*MS,p,t*MS,1.2)
+                assertTrue("step $i "+f.state,f.active)
+                if(i in 3..7)assertEquals(1024,cmd.pitch)
+                if(i in 1..11){
+                    assertTrue(f.centeringChest)
+                    assertEquals(.0,f.target.right,.001)
+                    assertTrue((cmd.yaw-1024)*sign>=0)
+                }
+            }
+            assertEquals(-sign*30.0,f.target.right,.001)
+            assertEquals(7.92,f.target.up,.001)
+        }
+    }
+
+    @Test fun invalidPitchCannotDriveOrOverrideTimeoutAndJam(){
+        for(jam in listOf(true,false)){
+            val f=Follower()
+            assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST))
+            for(i in 1..9){
+                val t=i*100L
+                val p=pose(t,.0,.0).copy(jam=jam && i==3)
+                assertEquals(Stick.ZERO,f.tick(Angles(40.0,-84.0),t*MS,p,t*MS,1.2))
+                if(!f.active)break
+            }
+            assertFalse(f.active)
+            assertEquals(if(jam)words.blocked else words.outsideRange,f.state)
+        }
+    }
+
     @Test fun repeatedTurnsPrioritizeChestThenRestoreLiveSideLook(){
         val f=Follower()
         assertTrue(f.arm(pose(0,.0,.0,160.0),0,false,Response.CHEST))
