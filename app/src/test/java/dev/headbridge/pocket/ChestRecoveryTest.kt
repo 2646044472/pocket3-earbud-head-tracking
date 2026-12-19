@@ -622,7 +622,7 @@ class ChestRecoveryTest {
     @Test fun independentGainSlidersReachTwoWithoutExtraTilt(){
         assertEquals(1.32,migratedTilt(1.2f,true),.0001)
         assertEquals(1.2,migratedTilt(1.2f,false),.0001)
-        for(i in 30..200)assertEquals(i/100.0,savedGain(i/100f),.0001)
+        for(i in 30..200)assertEquals(max(1.0,i/100.0),savedGain(i/100f),.0001)
         for(pan in listOf(.3,1.5,2.0))for(tilt in listOf(.3,1.32,2.0)){
             val f=Follower()
             val p=pose(0,.0,.0)

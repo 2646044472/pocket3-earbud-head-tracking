@@ -799,8 +799,8 @@ internal class Session(val app:Application){
     fun configure(g:Double,r:Response,horizontal:Boolean,vertical:Boolean,bg:Boolean,pan:Double=chestPan) {
         if(busy || !g.isFinite())return
         if(response!=r)chest.reset()
-        if(r==Response.CHEST && pan.isFinite())chestPan=pan.coerceIn(.3,2.0)
-        gain=g.coerceIn(.3,2.0);response=r;reverseYaw=horizontal;reversePitch=vertical;background=bg
+        if(r==Response.CHEST && pan.isFinite())chestPan=pan.coerceIn(1.0,2.0)
+        gain=g.coerceIn(1.0,2.0);response=r;reverseYaw=horizontal;reversePitch=vertical;background=bg
         prefs.edit().putFloat(if(r==Response.CHEST)"velaTiltGain" else "velaGain",gain.toFloat()).putBoolean("x3ReverseYaw",reverseYaw)
             .putBoolean("x3ReversePitch",reversePitch).putString("velaProfile",r.name)
             .putBoolean("background",bg).putFloat("velaPanGain18",chestPan.toFloat()).apply()

@@ -728,11 +728,11 @@ class MainActivity:Activity(){
         val bar=SeekBar(this@MainActivity)
         val edits=mutableMapOf<Boolean,Int>()
         val horizontalBar=SeekBar(this@MainActivity).apply{
-            max=170
-            progress=(initialPan*100).roundToInt()-30
+            min=100;max=200
+            progress=(initialPan*100).roundToInt()
             contentDescription=tr("水平倍率","Pan gain")
         }
-        fun panValue()=(horizontalBar.progress+30)/100.0
+        fun panValue()=horizontalBar.progress/100.0
         val panScale=label("",16,Ink.green,true)
         val gainLabel=label(words.gain,15,Ink.paper,true)
         val panTitle=row().apply{
@@ -740,13 +740,13 @@ class MainActivity:Activity(){
             add(panScale,WRAP)
         }
         val panLimits=row().apply{
-            add(label("0.30×",12,Ink.dim),WRAP);space();add(label("2.00×",12,Ink.dim),WRAP)
+            add(label("1.00×",12,Ink.dim),WRAP);space();add(label("2.00×",12,Ink.dim),WRAP)
         }
         val preview = label("", 14, Ink.paper)
         fun updatePanHint(v:Int){
             val steps=if(mode==Response.CHEST)horizontalBar.progress else v
             panScale.set(String.format(Locale.ROOT,"%.2f×",panValue()))
-            preview.set(String.format(Locale.ROOT,words.gainHint,String.format(Locale.ROOT,"%.1f",(steps+30)/5.0)))
+            preview.set(String.format(Locale.ROOT,words.gainHint,String.format(Locale.ROOT,"%.1f",steps/5.0)))
         }
         val buttons=ArrayList<TextView>()
         val info=label("",13,Ink.mid)
@@ -802,7 +802,7 @@ class MainActivity:Activity(){
                             val chest=p==Response.CHEST
                             if(chest!=(mode==Response.CHEST)){
                                 edits[!chest]=bar.progress
-                                bar.progress=edits[chest]?:((s.gainFor(p)-.3)*100).roundToInt()
+                                bar.progress=edits[chest]?:(s.gainFor(p)*100).roundToInt()
                             }
                             mode=p;paint()
                         }
@@ -824,11 +824,11 @@ class MainActivity:Activity(){
             box.add(preview,top=8)
             box.add(row().apply{add(gainLabel,0,WRAP,1f);add(scale,WRAP)},top=17)
             bar.apply{
-                max=170
+                min=100;max=200
                 contentDescription=words.gain
-                progress=((initialGain-.3)*100).roundToInt()
+                progress=(initialGain*100).roundToInt()
                 fun updateScale(v:Int) {
-                    scale.set(String.format(Locale.ROOT,"%.2f×",(v+30)/100.0))
+                    scale.set(String.format(Locale.ROOT,"%.2f×",v/100.0))
                     updatePanHint(v)
                 }
                 updateScale(progress)
@@ -839,7 +839,7 @@ class MainActivity:Activity(){
                 })
             }
             box.add(bar,h=48,top=3)
-            box.add(row().apply{add(label("0.30×",12,Ink.dim),WRAP);space();add(label("2.00×",12,Ink.dim),WRAP)})
+            box.add(row().apply{add(label("1.00×",12,Ink.dim),WRAP);space();add(label("2.00×",12,Ink.dim),WRAP)})
             text(words.angleLimits,Ink.mid,13)
             fun option(title:String,initial:Boolean)=Switch(this@MainActivity).apply{
                 text=title;textSize=15f;setTextColor(Ink.paper)
@@ -851,7 +851,7 @@ class MainActivity:Activity(){
             val v=option(words.invertTilt,reverseTilt)
             val bg=option(words.backgroundOption,backgroundAllowed)
             text(words.backgroundHint,Ink.mid,13)
-            fun gain() = (bar.progress+30)/100.0
+            fun gain() = bar.progress/100.0
             if (s.canChangeLanguage) language.click(Ink.high, 12) {
                 if (s.changeLanguage(!words.english)) {
                     close()
@@ -863,8 +863,8 @@ class MainActivity:Activity(){
             reset.click(0, 12) {
                 if(mode!=Response.CHEST)edits[false]=bar.progress
                 mode = Response.CHEST
-                bar.progress = 70
-                horizontalBar.progress = 70
+                bar.progress = 100
+                horizontalBar.progress = 100
                 h.isChecked = false
                 v.isChecked = false
                 bg.isChecked = false

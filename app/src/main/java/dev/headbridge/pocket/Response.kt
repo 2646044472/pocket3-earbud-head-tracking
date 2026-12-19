@@ -25,7 +25,7 @@ internal enum class Response(val near:Double,val far:Double,
 }
 // Save the displayed ratio directly, including legacy values such as 1.32.
 internal fun savedGain(raw:Float):Double =
-    if(raw in .3f..2f) kotlin.math.round(raw.toDouble()*100.0)/100.0 else 1.0
+    if(raw in 1f..2f) kotlin.math.round(raw.toDouble()*100.0)/100.0 else 1.0
 
 internal fun migratedTilt(old:Float,hadLift:Boolean):Double =
     savedGain(if(hadLift) old*1.1f else old)

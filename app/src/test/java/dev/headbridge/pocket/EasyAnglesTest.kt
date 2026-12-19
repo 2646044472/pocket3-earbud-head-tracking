@@ -161,7 +161,7 @@ class EasyAnglesTest {
         assertEquals(HomeWindow.State.READY,frame(790,790,1.0))
     }
     @Test fun maxGainSurvivesFloatStorage(){
-        for(i in 6..24)assertEquals(i/20.0,savedGain((i/20.0).toFloat()),.000001)
+        for(i in 6..40)assertEquals(maxOf(1.0,i/20.0),savedGain((i/20.0).toFloat()),.000001)
         for(invalid in listOf(Float.NaN,Float.POSITIVE_INFINITY,0f,5f))
             assertEquals(1.0,savedGain(invalid),0.0)
     }

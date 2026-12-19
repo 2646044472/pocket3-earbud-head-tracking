@@ -4,7 +4,7 @@
 
 Vela maps **OPPO Enco X3** head motion to pan and tilt on a **DJI Osmo Pocket 3**. Mount the camera on your chest and put the phone in your pocket. Turn your head 20° to the right and the lens aims about 20° right. Turn your head and chest together and the lens aims forward again once the gimbal settles.
 
-**0.7.19 is experimental.** The app uses Pocket 3 feedback to estimate handle rotation. The phone can change orientation. Its front camera is used only for calibration, and eye movements alone do not steer the lens.
+**0.7.20 is experimental.** The app uses Pocket 3 feedback to estimate handle rotation. The phone can change orientation. Its front camera is used only for calibration, and eye movements alone do not steer the lens.
 
 <p align="center">
   <img src="docs/images/home.png" width="29%" alt="Vela home with the earbud and camera setup controls">
@@ -32,7 +32,7 @@ Setup may interrupt headset calls briefly. When the OS hides head motion, tempor
 | Camera | Pairing, physical recentering and 49-byte feedback were observed on a Pocket 3 during development. Heading compensation depends on this feedback format. |
 | Recovery | Virtual camera tests cover short gaps, a replacement socket, lock-screen recovery and manual cancellation. Real-world reconnection latency, gaze accuracy and high-impact use remain unverified. |
 
-The default **Chest** profile targets up to ±43° pan and ±40° tilt. Pan and tilt each have a slider from 0.30× to 2.00×. The green dot shows the target and the gold ring shows measured camera feedback. [See recovery conditions and tuning](docs/hardware.md#tracking-and-recovery).
+The default **Chest** profile targets up to ±43° pan and ±40° tilt. Pan and tilt each have a slider from 1.00× to 2.00×. The green dot shows the target and the gold ring shows measured camera feedback. [See recovery conditions and tuning](docs/hardware.md#tracking-and-recovery).
 
 ## Build without hardware
 
