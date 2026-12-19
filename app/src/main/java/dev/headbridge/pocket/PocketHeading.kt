@@ -44,6 +44,7 @@ internal class ChestReference {
     private var heading=.0
     private var speed=.0
     private var yawCorrection=.0
+    private val turnBias=TurnBias()
     private var initialUp=.0
     private var tilt=.0
     private var tiltSpeed=.0
@@ -58,6 +59,7 @@ internal class ChestReference {
     fun reset(){
         base=null;zero=null;previous=null;earlier=null;lastTime=Long.MIN_VALUE
         heading=.0;speed=.0;missing=null;fault=false
+        turnBias.reset()
         yawCorrection=.0;initialUp=.0;tilt=.0;tiltSpeed=.0
     }
 
@@ -66,6 +68,7 @@ internal class ChestReference {
     fun resume(reference:Rotation?,p:CameraPose,now:Long):Boolean{
         if(!aligned || reference!==base || !p.valid(now) || p.handleYaw?.isFinite()!=true ||
             p.handleUp?.isFinite()!=true || p.time<=lastTime || fault)return false
+        turnBias.interrupt()
         earlier=null;previous=null;missing=null
         update(reference,p,now)
         return previous===p && aligned && !waiting
@@ -117,8 +120,22 @@ internal class ChestReference {
             !head.right.isFinite() || !head.up.isFinite() || abs(head.up)>75)return false
         val raw=relative(head,headAt,matched)
         if(abs(raw.up)>75 || !raw.right.isFinite())return false
+        turnBias.reset()
         yawCorrection=raw.right
         return true
+    }
+
+    // Only consume head samples paired to the same camera report.
+    fun checkTurnYaw(matched:Angles?,now:Long,enabled:Boolean):Boolean{
+        val p=previous
+        if(!enabled || !aligned || waiting || fault || p==null || !p.valid(now)){
+            turnBias.interrupt()
+            return false
+        }
+        if(now-p.time>145*MS){turnBias.interrupt();return false}
+        if(matched==null)return false
+        return turnBias.observe(p.time,heading,wrap(p.yaw),
+            wrap(matched.right-delta-yawCorrection),matched.up)
     }
 
     /** Reconstruct the forward ray in chest coordinates. The existing
@@ -128,7 +145,7 @@ internal class ChestReference {
      * Keep extreme pitch on the input guard path, not a flipped yaw. */
     fun chestGaze(head:Angles,headAt:Long,matched:Angles?):Angles{
         val raw=relative(head,headAt,matched)
-        val planar=raw.copy(right=wrap(raw.right-yawCorrection))
+        val planar=raw.copy(right=turnBias.apply(wrap(raw.right-yawCorrection)))
         val lean=wrap(head.up-planar.up)
         if(!aligned || waiting || abs(lean)<1e-6 || abs(planar.up)>75 ||
             abs(head.up)>=89.9)return planar
@@ -162,5 +179,71 @@ internal class ChestReference {
         val yaw=wrap(head.right-delta-shared(head.right,matched?.right,speed))
         val up=wrap(head.up-tiltDelta-shared(head.up,matched?.up,tiltSpeed))
         return Angles(yaw,up)
+    }
+}
+
+/** A pocket-only heuristic, not an absolute heading measurement. Require a
+ * forward start, distributed under-rotation during a coherent fast sweep
+ * and a persistent trailing offset after both the handle and joint settle.
+ * A static side glance or one discontinuous sample cannot qualify. */
+private class TurnBias {
+    private var bias=.0
+    private var stamp:Long?=null
+    private var body=.0
+    private var look=.0
+    private var arc=.0
+    private var deficit=.0
+    private var steps=0
+    private var fast=0
+    private var quiet:Long?=null
+    private var anchor=.0
+    private var lastTurn=0L
+    private var verifying=false
+
+    fun apply(value:Double)=if(verifying).0 else wrap(value-bias)
+    fun reset(){bias=.0;interrupt()}
+    fun interrupt(){stamp=null;clear()}
+    private fun clear(){
+        arc=.0;deficit=.0;steps=0;fast=0;quiet=null;verifying=false
+    }
+    fun observe(t:Long,heading:Double,joint:Double,raw:Double,up:Double):Boolean{
+        val prev=stamp
+        if(prev!=null && t<=prev)return false
+        val y=wrap(raw-bias)
+        val prior=look
+        val turn=wrap(heading-body)
+        stamp=t;body=heading;look=y
+        if(prev==null || t-prev !in 42*MS..230*MS || abs(up)>55 ||
+            !y.isFinite() || !up.isFinite() || !turn.isFinite() || abs(turn)>4.5+(t-prev)*5.4e-7){
+            clear();return false
+        }
+        val rate=abs(turn)*1e9/(t-prev)
+        if(rate>=80){
+            if(arc*turn<0 || quiet!=null)clear()
+            if(arc==.0 && abs(prior)>12)return false
+            val missed=-wrap(y-prior)*sign(turn)
+            if(missed>abs(turn)*.65+3 || missed< -8){clear();return false}
+            arc+=turn;lastTurn=t
+            if(rate>=155)fast++
+            if(missed>=1.5){deficit+=missed;steps++}
+            return false
+        }
+        if(arc==.0)return false
+        val trailing=-y*sign(arc)
+        if(t-lastTurn>1800*MS || abs(arc)<110 || fast<3 || steps<3 ||
+            trailing !in 32.0..65.0 || abs(deficit-trailing)>12 || abs(raw)>70){
+            clear();return false
+        }
+        verifying=abs(joint)<=8
+        if(rate>40 || !verifying || abs(wrap(y-prior))>4){
+            quiet=null;return false
+        }
+        val start=quiet
+        if(start==null || abs(wrap(y-anchor))>4){
+            quiet=t;anchor=y;return false
+        }
+        if(t-start<450*MS)return false
+        bias=raw;look=.0;clear()
+        return true
     }
 }

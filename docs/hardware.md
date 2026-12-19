@@ -1,5 +1,7 @@
 # Hardware guide · Vela 0.7.11
 
+Pocket mode can compensate sustained yaw under-reporting after a fast sweep from a forward start. A deliberate head turn trailing the torso can look similar. The correction does not change the pitch reference.
+
 With chest compensation ready, face the same direction as the mount and hold Recenter to correct yaw only. A tap still resets both axes. Optional earbud angular velocity is compared with rotation changes for local diagnostics only.
 
 Keep the gimbal clear. During active chest tracking, a confirmed rapid turn approaching the travel edge can request native lens recenter. This can move the camera abruptly. Head and handle references are retained, and resumption requires measured center feedback.

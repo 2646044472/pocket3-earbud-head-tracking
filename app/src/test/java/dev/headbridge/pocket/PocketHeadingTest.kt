@@ -17,6 +17,41 @@ class PocketHeadingTest {
         for((j,v) in listOf(q.w,q.x,q.y,q.z).withIndex())b.putFloat(24+4*j,(sign*v).toFloat())
         return b.array()
     }
+    @Test fun pocketCompensationRequiresDistributedDeficitAndSettledCamera(){
+        for(dir in listOf(-1,1))for(mode in listOf("bias","glance","delay","jump","disabled","offAxis","interrupted","held")){
+            val c=ChestReference()
+            val ref=Rotation.IDENTITY
+            var changes=0
+            for(i in 0..28){
+                val t=i*100*MS
+                val body=dir*min(i,6)*30.0
+                val joint=when{
+                    i<=6->-dir*i*7.0
+                    mode=="offAxis"->-dir*36.0
+                    else->-dir*max(0,10-i)*7.0
+                }
+                val p=CameraPose(joint,12.0,t,lens=Angles(wrap(170+body+joint),-12.0))
+                c.update(ref,p,t)
+                val residual=when(mode){
+                    "glance"->if(i>6)-dir*42.0 else .0
+                    "held"->-dir*42.0
+                    "jump"->if(i>=4)-dir*42.0 else .0
+                    "delay"->-dir*min(i,max(0,10-i))*7.0
+                    else->-dir*min(i,6)*7.0
+                }
+                val neck=if(i>=24)dir*20.0 else .0
+                val head=Angles(wrap(body+residual+neck),if(i<22)-18.0 else .0)
+                val enabled=mode!="disabled" && !(mode=="interrupted" && i==11)
+                if(c.checkTurnYaw(head,t,enabled))changes++
+                assertFalse(c.checkTurnYaw(head,t,enabled))
+                val gaze=c.chestGaze(head,t,null)
+                assertEquals(head.up,gaze.up,.001)
+                if(i>=21)assertEquals("$mode $i",(if(mode=="bias").0 else residual)+neck,gaze.right,.001)
+            }
+            assertEquals(mode,if(mode=="bias")1 else 0,changes)
+        }
+    }
+
     @Test fun yawAlignmentWhileLookingDownPreservesLevelAndPitchThroughWrap(){
         val chest=ChestReference()
         val ref=Rotation.IDENTITY

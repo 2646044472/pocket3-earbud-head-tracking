@@ -382,6 +382,11 @@ internal class Session(val app:Application){
         }
         recovery?.let{resumeWhenVerified(it);return}
         matchChest(motionPose,maxOf(now,System.nanoTime()))
+        if(usesMount && chest.checkTurnYaw(chest.sampleTime?.let(stream::anglesAt),System.nanoTime(),
+                active && background && mountReady && stream.fresh(System.nanoTime()) &&
+                    (!homing || home?.fromTurn==true))){
+            android.util.Log.i("VelaSetup","Pocket yaw: compensated")
+        }
         if(usesMount && chest.failed(System.nanoTime())){
             // A feedback stream can restart on the same socket. Never
             // treat the first recovered look as the new straight ahead.

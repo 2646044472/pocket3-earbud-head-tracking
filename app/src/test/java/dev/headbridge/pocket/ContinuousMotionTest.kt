@@ -68,6 +68,8 @@ class ContinuousMotionTest {
                 if(t%100==0 && !(pattern==3 && t in listOf(1400,3800,8200)))p=CameraPose(pan,-tilt,now,lens=Angles(wrap(170+b.right+pan),b.up+tilt))
                 mount.update(ref,p,now)
                 val h=max(0,t-lag)
+                val alignedHead=if(h*MS>=p.time)head((p.time/MS).toInt()) else null
+                assertFalse("unexpected correction",mount.checkTurnYaw(alignedHead,now,true))
                 val gaze=mount.chestGaze(head(h),h*MS,null)
                 val attempt=home
                 if(attempt!=null){
