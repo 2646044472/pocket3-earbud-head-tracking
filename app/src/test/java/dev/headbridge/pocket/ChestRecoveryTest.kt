@@ -451,6 +451,49 @@ class ChestRecoveryTest {
         assertEquals(1,check.matched)
     }
 
+    @Test fun movingOpticsCanRequestHomeOnTimeoutButAFrozenJointCannot(){
+        for(frozen in listOf(true,false)){
+            val f=Follower()
+            val start=pose(0,25.0,.0,160.0)
+            assertTrue(f.arm(start,0,false,Response.CHEST,start.forward()))
+            var requested=false
+            for(i in 1..23){
+                val ms=i*100L
+                val joint=if(frozen || i<15)25.0 else 25.8
+                val cam=pose(ms,joint,.0,160+i*4.0)
+                val cmd=f.tick(Angles(.0,.0),ms*MS,cam,ms*MS,1.2)
+                if(f.requestChestHome){
+                    assertEquals("moving pan recovery",f.returnReason)
+                    assertEquals(Stick.ZERO,cmd)
+                    requested=true;break
+                }
+                if(!f.active)break
+            }
+            assertEquals(!frozen,requested)
+            assertEquals(!frozen,f.active)
+        }
+    }
+
+    @Test fun afterHomeKeepsCenterUntilTheHandleStopsAcrossWrap(){
+        for(dir in listOf(-1,1)){
+            val f=Follower()
+            val p=pose(0,.0,.0,170.0)
+            assertTrue(f.arm(p,0,false,Response.CHEST,afterTurn=true))
+            for(i in 1..34){
+                val ms=i*100L
+                val joint=if(i<23)dir*3.0 else .0
+                val cam=pose(ms,joint,.0,170+dir*min(i,22)*6.0)
+                val stick=f.tick(Angles(-dir*11.0,.0),ms*MS,cam,ms*MS,1.2,chestPan=1.25)
+                assertTrue(f.state,f.active)
+                if(i<=25){
+                    assertEquals(.0,f.target.right,.001)
+                    assertEquals(1024,stick.yaw)
+                }
+            }
+            assertEquals(-dir*13.75,f.target.right,.001)
+        }
+    }
+
     @Test fun nativeHomeWaitsForEarbudYawAndKeepsOriginalPitch(){
         for(dir in listOf(-1,1)){
             val f=Follower()
