@@ -132,6 +132,25 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun repeatedTurnsPrioritizeChestThenRestoreLiveSideLook(){
+        val f=Follower()
+        assertTrue(f.arm(pose(0,.0,.0,160.0),0,false,Response.CHEST))
+        val turns=listOf(0,0,18,36,54,36,18,0,0,0,0,0,0)
+        for((i,body) in turns.withIndex()){
+            val t=i*100L
+            val look=if(i<5)26.0 else -22.0
+            f.tick(Angles(look,9.0),t*MS,pose(t,.0,.0,160.0+body),t*MS,1.0)
+            assertTrue(f.active)
+            assertEquals(9.0,f.target.up,.001)
+            when(i){
+                1->assertEquals(26.0,f.target.right,.001)
+                in 3..8->assertEquals(.0,f.target.right,.001)
+                in 9..10->assertTrue(f.target.right in -21.99..-.01)
+                11,12->assertEquals(-22.0,f.target.right,.001)
+            }
+        }
+    }
+
     @Test fun fastTurnAcrossWrapDoesNotMaskJamStallOrBadOptics(){
         for(fault in listOf("jam","stall","jump")){
             val f=Follower()

@@ -1,6 +1,8 @@
 # Testing without devices
 
-In 0.7.8, ChestMotionTest.rapidHalfTurns simulates 432 half-turns and returns with a missed report, 10–80 ms of lag and 560–900 ms turns. The old controller stopped in 23 cases. The updated controller completed all cases. The last simulated error above 5 degrees was 3,086 ms after the turn. This timing is specific to the synthetic motors. ChestRecoveryTest also injects a jam, stalled joint and inconsistent optical motion across the heading wrap.
+Repeated handle turns temporarily prioritize calibrated chest heading over lateral gaze. The controller holds that target for 120 ms after the last confirmed fast report and blends back to live gaze over 260 ms. Pitch stays independent.
+
+In 0.7.8, ChestMotionTest.rapidHalfTurns simulates 432 half-turns and returns with a missed report, 10–80 ms of lag and 560–900 ms turns. The old controller stopped in 23 cases. The updated controller completed all cases. The last simulated error above 5 degrees was 3,219 ms after the turn. This timing is specific to the synthetic motors. ChestRecoveryTest also injects a jam, stalled joint and inconsistent optical motion across the heading wrap.
 
 [Home](../README.md) · [Contributing](../CONTRIBUTING.md)
 

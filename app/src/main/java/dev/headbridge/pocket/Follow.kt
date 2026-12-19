@@ -58,6 +58,7 @@ internal class Follower {
     var recovering=false
         private set
     private var priorLook:Angles?=null
+    private var bodyPriorityAt:Long?=null
     private var priorPanRate=.0
     private var yieldingPan=false
     private var yieldingTilt=false
@@ -77,7 +78,7 @@ internal class Follower {
         }
         zero = base
         priorLook=null;recovering=false;boostTilt=boost
-        priorPanRate=.0;yieldingPan=false
+        bodyPriorityAt=null;priorPanRate=.0;yieldingPan=false
         yieldingTilt=false
         coastSince=null;usedCoast=false
         yawTurnUntil=0L;tiltTurnUntil=0L
@@ -206,7 +207,12 @@ internal class Follower {
             if(abs(body)>2 && elapsed<=190*MS)yawTurnUntil=cam.time+420*MS
             yieldingPan=counter(body,panMove,head.right,lastLook?.right,true,
                 panPos in 54.0..63.0 && panMove>0 && yieldingPan)
-            priorPanRate=if(mount && elapsed in 42*MS..158*MS)body*1e9/elapsed else .0
+            val rate=if(mount && !waitHeading && elapsed in 42*MS..235*MS)body*1e9/elapsed else .0
+            // A single fast stabilized sweep or two consistent handle steps.
+            // Refresh during repeated turns, never from a duplicate packet.
+            if(abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
+                (yieldingPan && abs(rate)>=220)))bodyPriorityAt=cam.time
+            priorPanRate=if(elapsed<=158*MS)rate else .0
             val u=cam.handleUp
             yieldingTilt=counter(bodyTilt?:.0,tiltMove,head.up,lastLook?.up)
             if(abs(bodyTilt?:.0)>2 && elapsed<=190*MS)
@@ -225,7 +231,14 @@ internal class Follower {
         lastCam=cam
         val dt=(now-lastTick)*1e-9
         lastTick=now
-        target = followTarget(head,gain,yawOnly,response,boostTilt,origin)
+        val gazeTarget=followTarget(head,gain,yawOnly,response,boostTilt,origin)
+        // Center on the calibrated chest direction during a turn. Blend
+        // back to the live neck angle, leaving pitch and both zeros intact.
+        val turn=bodyPriorityAt
+        target=if(mount && turn!=null && now-turn<380*MS){
+            val u=((now-turn-120*MS)/(260.0*MS)).coerceIn(.0,1.0)
+            gazeTarget.copy(right=gazeTarget.right*u*u*(3-2*u))
+        }else gazeTarget
         val fast=response.fast
         // Stop driving on a missed telemetry cycle. A new sample within
         // the original lease deadlines can continue the same session.
