@@ -43,8 +43,31 @@ class PocketHeadingTest {
         }
     }
 
+    @Test fun homeRejectsBriefForwardCrossingAndDoesNotLearnLastFrameNoise(){
+        val c=ChestReference()
+        for(i in 0..14){
+            val t=i*100*MS
+            c.update(Rotation.IDENTITY,CameraPose(.0,.0,t,lens=Angles(.0,.0)),t)
+            if(i==0)c.verifiedHome(t)
+            val h=Angles(when(i){1,2,3,4->-3.0;5,6,7->9.0;13->4.5;else->3.0},-20.0)
+            assertEquals(i==13,c.checkTurnYaw(h,t,true,true))
+            if(i==14)assertEquals(.0,c.chestGaze(h,t,h).right,.001)
+        }
+    }
+
+    @Test fun nativeHomeInProgressCannotRewriteForward(){
+        val c=ChestReference()
+        for(i in 0..19){
+            val t=i*100*MS
+            val body=min(i,6)*25.0
+            c.update(Rotation.IDENTITY,CameraPose(.0,.0,t,lens=Angles(body,.0)),t)
+            val h=Angles(body*.7,.0)
+            assertFalse(c.checkTurnYaw(h,t,true,homing=true))
+        }
+    }
+
     @Test fun verifiedHomeUsesOnlySteadySmallOffsetsAndPreservesPitch(){
-        for(side in listOf(9.0,-8.0,29.0)){
+        for(side in listOf(3.0,-4.0,9.0,-8.0,29.0)){
             val c=ChestReference()
             var fixes=0
             for(i in 0..18){
@@ -57,10 +80,10 @@ class PocketHeadingTest {
                 if(c.checkTurnYaw(head,t,true,true))fixes++
                 val value=c.chestGaze(head,t,head)
                 assertEquals(-15.0,value.up,.001)
-                if(i<14 || side>12)assertEquals(side,value.right,.001)
-                if(i>=15 && side<12)assertEquals(.0,value.right,.001)
+                if(i<15 || abs(side)>5)assertEquals(side,value.right,.001)
+                if(i>=15 && abs(side)<=5)assertEquals(.0,value.right,.001)
             }
-            assertEquals(if(side>12)0 else 1,fixes)
+            assertEquals(if(abs(side)>5)0 else 1,fixes)
         }
     }
 

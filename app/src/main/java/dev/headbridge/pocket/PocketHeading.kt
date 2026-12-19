@@ -47,7 +47,7 @@ internal class ChestReference {
     private val turnBias=TurnBias()
     private var homeAt:Long?=null
     private var steadyHome:CameraPose?=null
-    private var homeOffset=.0
+    private val homeSamples=YawSamples()
     private var lastHomeSample=-1L
     fun verifiedHome(t:Long){
         homeAt=t;steadyHome=null;lastHomeSample=t
@@ -63,19 +63,22 @@ internal class ChestReference {
         val residual=turnBias.apply(wrap(h.right-delta-yawCorrection))
         if(p.time-start>8000*MS){homeAt=null;return false}
         val implausible=abs(residual)>100
-        if(gap>235*MS || abs(wrap(p.yaw))>5 || (!implausible && abs(residual)>12) || abs(h.up)>55 ||
+        if(gap>235*MS || abs(wrap(p.yaw))>5 || (!implausible && abs(residual)>5) || abs(h.up)>55 ||
             !residual.isFinite() || !h.up.isFinite()){
             steadyHome=null;return false
         }
         val a=steadyHome
         if(a==null || abs(wrap(p.handleYaw!!-a.handleYaw!!))>2 ||
-            abs(wrap(residual-homeOffset))>2.5){
-            steadyHome=p;homeOffset=residual;return false
+            !homeSamples.accepts(residual)){
+            steadyHome=p;homeSamples.start(residual);return false
         }
-        if(p.time-a.time<(if(implausible)750 else 320)*MS)return false
+        homeSamples.add(residual)
+        if(p.time-a.time<(if(implausible)750 else 450)*MS || homeSamples.size<5)return false
+        val offset=homeSamples.median()
         homeAt=null;steadyHome=null
-        if(abs(residual)<1.5)return false
-        return alignYaw(h,p.time,h)
+        if(abs(offset)<1.5)return false
+        val corrected=h.copy(right=wrap(h.right+wrap(offset-residual)))
+        return alignYaw(corrected,p.time,corrected)
     }
     private var initialUp=.0
     private var tilt=.0
@@ -161,7 +164,7 @@ internal class ChestReference {
 
     // Only consume head samples paired to the same camera report.
     val returningForward get()=turnBias.returning
-    fun checkTurnYaw(matched:Angles?,now:Long,enabled:Boolean,settling:Boolean=false):Boolean{
+    fun checkTurnYaw(matched:Angles?,now:Long,enabled:Boolean,settling:Boolean=false,homing:Boolean=false):Boolean{
         val p=previous
         if(!settling || !enabled)homeAt=null
         if(!enabled || !aligned || waiting || fault || p==null || !p.valid(now)){
@@ -171,10 +174,10 @@ internal class ChestReference {
         if(now-p.time>145*MS){turnBias.interrupt();return false}
         if(matched==null)return false
         if(turnBias.observe(p.time,heading,wrap(p.yaw),
-            wrap(matched.right-delta-yawCorrection),matched.up)){
+            wrap(matched.right-delta-yawCorrection),matched.up,homing)){
             homeAt=null;return true
         }
-        return settling && checkHome(p,matched)
+        return !homing && settling && checkHome(p,matched)
     }
 
     /** Reconstruct the forward ray in chest coordinates. The existing
@@ -221,6 +224,19 @@ internal class ChestReference {
     }
 }
 
+// Unwrap around the first sample, including when the residual crosses +/-180.
+private class YawSamples {
+    private val values=ArrayList<Double>()
+    val size get()=values.size
+    fun start(y:Double){values.clear();values.add(y)}
+    fun accepts(y:Double)=abs(wrap(y-values.first()))<=2.0
+    fun add(y:Double){values.add(values.first()+wrap(y-values.first()))}
+    fun median():Double{
+        val v=values.sorted()
+        return wrap((v[(size-1)/2]+v[size/2])*.5)
+    }
+}
+
 /** Handle rotation is independent of the earbud heading. Integrate
  * consecutive wrapped handle steps, never the joint alone. Hold pan
  * forward through a large sweep and capture one synchronized pair after
@@ -237,7 +253,8 @@ private class TurnBias {
     private var varyingSteps=0
     private var lastChangeArc=.0
     private var quiet:Long?=null
-    private var anchor=.0
+    private val samples=YawSamples()
+    private var anchorBody=.0
     private var lastTurn=0L
     private var verifying=false
     val returning get()=verifying
@@ -247,7 +264,7 @@ private class TurnBias {
     private fun clear(){
         arc=.0;steps=0;varyingSteps=0;lastChangeArc=.0;quiet=null;verifying=false
     }
-    fun observe(t:Long,heading:Double,joint:Double,raw:Double,up:Double):Boolean{
+    fun observe(t:Long,heading:Double,joint:Double,raw:Double,up:Double,homing:Boolean):Boolean{
         val prev=stamp
         if(prev!=null && t<=prev)return false
         val y=wrap(raw-bias)
@@ -285,15 +302,16 @@ private class TurnBias {
         if(abs(y)<5 || (abs(wrap(y-endLook))>18 && abs(y)>abs(endLook)+12)){
             clear();return false
         }
-        if(abs(joint)>8 || abs(wrap(y-prior))>4){
+        if(homing || abs(joint)>5 || abs(wrap(y-prior))>4){
             quiet=null;return false
         }
         val start=quiet
-        if(start==null || abs(wrap(y-anchor))>4){
-            quiet=t;anchor=y;return false
+        if(start==null || abs(wrap(heading-anchorBody))>2 || !samples.accepts(y)){
+            quiet=t;anchorBody=heading;samples.start(y);return false
         }
-        if(t-start<350*MS)return false
-        bias=raw;look=.0;clear()
+        samples.add(y)
+        if(t-start<450*MS || samples.size<5)return false
+        bias=wrap(bias+samples.median());look=apply(raw);clear()
         return true
     }
 }
