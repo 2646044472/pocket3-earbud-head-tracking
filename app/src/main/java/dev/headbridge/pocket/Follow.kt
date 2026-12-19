@@ -64,6 +64,17 @@ internal class Follower {
         private set
     private var bodyPriorityAt:Long?=null
     private var blendAt:Long?=null
+    private var lastSweep:Long?=null
+    private var lastLookStamp:Long?=null
+    private var stableYawSince:Long?=null
+    var awaitingYaw=false
+        private set
+    private var checkingPanAt:Long?=null
+    private var checkDirection=.0
+    private var checkReports=0
+    val checkingPan get()=active && checkingPanAt!=null
+    var panFault=""
+        private set
     private var invalidTiltAt:Long?=null
     private var firstGoodHead:Long?=null
     val centeringChest get()=active && bodyPriorityAt!=null && blendAt==null
@@ -76,7 +87,7 @@ internal class Follower {
     private var usedCoast=false
     private var yawTurnUntil=0L
     private var tiltTurnUntil=0L
-    fun arm(camera: CameraPose, now: Long, horizontalOnly:Boolean=false,mode:Response=Response.NORMAL,base:CameraPose=camera,boost:Boolean=false,resume:Boolean=false): Boolean {
+    fun arm(camera: CameraPose, now: Long, horizontalOnly:Boolean=false,mode:Response=Response.NORMAL,base:CameraPose=camera,boost:Boolean=false,resume:Boolean=false,afterTurn:Boolean=false): Boolean {
         if (!camera.valid(now)) { stop(words.waitingGimbal); return false }
         waitingForSample=false
         if(!base.valid(now) || abs(base.yaw-camera.yaw)>mode.panLimit+6 ||
@@ -87,8 +98,14 @@ internal class Follower {
         zero = base
         priorLook=null;recovering=false;boostTilt=boost
         requestChestHome=false
+        lastSweep=null;checkingPanAt=null;checkReports=0;panFault=""
         blendAt=null;invalidTiltAt=null;firstGoodHead=null
-        bodyPriorityAt=null;priorPanRate=.0;yieldingPan=false
+        // Native return can complete before the wearer finishes turning.
+        // Keep camera forward until fresh relative yaw agrees across reports.
+        awaitingYaw=afterTurn && mode==Response.CHEST
+        lastLookStamp=null;stableYawSince=null
+        bodyPriorityAt=if(awaitingYaw)now else null
+        priorPanRate=.0;yieldingPan=false
         yieldingTilt=false
         coastSince=null;usedCoast=false
         yawTurnUntil=0L;tiltTurnUntil=0L
@@ -201,6 +218,7 @@ internal class Follower {
             if(!mount || waitHeading || now-coasting>500*MS)return stop(words.outsideLimits)
             if(panPos>= -CHEST_MAX_PAN+2 && panMove>.8 && elapsed in 42*MS..158*MS)coastSince=null
         }
+        val wasUnwinding=panSwing.unwinding(now)
         val lastLook=priorLook
         if(priorLook==null || elapsed>0)priorLook=head
         if(elapsed>0){
@@ -244,20 +262,45 @@ internal class Follower {
             // Refresh during repeated turns, never from a duplicate packet.
             if(abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
                 (yieldingPan && abs(rate)>=220))){
+                if(yieldingPan && priorCounter && priorPanRate*rate>0 && !checkingPan)
+                    lastSweep=cam.time
+                if(bodyPriorityAt==null || blendAt!=null)stableYawSince=null
                 bodyPriorityAt=cam.time
                 blendAt=null
             }
             // A timer alone cannot tell whether a lagging lens caught up.
             // Require fresh joint feedback near or crossing physical forward.
             val sweepAt=bodyPriorityAt
-            if(sweepAt!=null && blendAt==null && mount && !waitHeading && !holdHead &&
+            val priorStamp=lastLookStamp
+            lastLookStamp=headAt
+            if(sweepAt!=null && mount){
+                // Only lateral gaze is gated. Never learn a new head zero
+                // from a lagging earbud sample or a held glance.
+                val delta=lastLook?.let{abs(wrap(head.right-it.right))}
+                // A near-limit target is expensive to reverse if the
+                // earbuds report an older heading. Smaller glances stay live.
+                val nearEdge=abs(head.right)>=min(38.0,response.panLimit/gain)
+                if(blendAt==null && nearEdge && stableYawSince==null)awaitingYaw=true
+                if(abs(head.right)>100 || (delta!=null && delta>12+elapsed*1.8e-7)){
+                    awaitingYaw=true;stableYawSince=null
+                    blendAt=null
+                }else if(awaitingYaw && priorStamp!=null && headAt>priorStamp &&
+                    elapsed in 42*MS..235*MS && now-headAt<95*MS && !holdHead &&
+                    !waitHeading && abs(head.right)<=90 && delta!=null && delta<=5+elapsed*1.0e-7){
+                    // A large residual after a turn may be delayed yaw.
+                    // Confirm it briefly instead of snapping to the edge.
+                    val stable=stableYawSince?:cam.time.also{stableYawSince=it}
+                    if(!nearEdge || cam.time-stable>=220*MS)awaitingYaw=false
+                }else stableYawSince=null
+            }
+            if(sweepAt!=null && blendAt==null && !checkingPan && !awaitingYaw && mount && !waitHeading && !holdHead &&
                 elapsed in 42*MS..235*MS && now-cam.time<=75*MS &&
                 cam.time-sweepAt>=100*MS && abs(rate)<160 &&
                 (abs(panPos)<=8 || panPos*(panPos-panMove)<=0))
                 blendAt=max(cam.time,sweepAt+120*MS)
             // Ask for native return while still moving toward the limit,
             // never as a retry on a stationary, obstructed or failed axis.
-            requestChestHome=centeringChest && priorCounter && yieldingPan &&
+            requestChestHome=!checkingPan && centeringChest && priorCounter && yieldingPan &&
                 priorPanRate*rate>0 && abs(rate)>90 && panMove*panPos>0 &&
                 (panPos in 52.0..63.0 || panPos in -126.0..-92.0) &&
                 elapsed in 42*MS..235*MS && now-cam.time<=75*MS && now-headAt<95*MS &&
@@ -281,9 +324,28 @@ internal class Follower {
         lastCam=cam
         val dt=(now-lastTick)*1e-9
         lastTick=now
+        // While neutral, require two independent reports of braking or
+        // return. Never restart on missing telemetry or sustained opposition.
+        val check=checkingPanAt
+        if(check!=null){
+            if(!mount || waitHeading || cam.feedbackEpoch!=last.feedbackEpoch ||
+                now-check>=480*MS || now-cam.time>=175*MS || now-headAt>=95*MS){
+                panFault="unverified";return stop(words.panUnexpected)
+            }
+            if(elapsed>0){
+                if(elapsed !in 36*MS..175*MS || panMove*checkDirection>2.0){
+                    panFault="continued reverse";return stop(words.panUnexpected)
+                }
+                if(++checkReports>=2 && cam.time-check>=140*MS &&
+                    panMove*checkDirection<=.5){
+                    checkingPanAt=null
+                    yawWatch.reset();panSwing.reset();panRate.reset()
+                }
+            }
+        }
         val gazeTarget=followTarget(if(holdHead)Angles(.0,.0) else head,gain,yawOnly,response,boostTilt,origin)
         val blend=blendAt
-        if(blend!=null && now-blend>=260*MS){bodyPriorityAt=null;blendAt=null}
+        if(blend!=null && now-blend>=260*MS){bodyPriorityAt=null;blendAt=null;awaitingYaw=false}
         val returning=bodyPriorityAt!=null
         val forward=-wrap(origin.yaw)
         target=if(returning){
@@ -328,8 +390,24 @@ internal class Follower {
              (panSlowing && abs(panPos)>5 && abs(yawError)>8))
         val tiltIn=mount && sweep && abs(tiltPos)>=12 && tiltPos*upError<0 &&
             (yieldingTilt || tiltSwing.decelerating(now))
-        if (!yawWatch.ok(yawError,yr,panMove,now,cam.time,!coastPan && needs(yawError,lastCommand.yaw),
-                fast,chest,yieldingPan || panSwing.unwinding(now),panIn))return stop(words.panUnexpected)
+        if (!checkingPan && !yawWatch.ok(yawError,yr,panMove,now,cam.time,!coastPan && needs(yawError,lastCommand.yaw),
+                fast,chest,yieldingPan || panSwing.unwinding(now),panIn)){
+            val sweepAt=lastSweep
+            // A fast native unwind can overshoot forward just as the
+            // wearer reverses. This exception allows no motor drive.
+            if(!mount || sweepAt==null || cam.time-sweepAt !in 0..950*MS ||
+                !wasUnwinding || elapsed !in 42*MS..175*MS || abs(panMove)<2 ||
+                panMove*yawError>=0 || abs(panMove+(bodyPan?:.0))>3+elapsed*2.1e-7 ||
+                now-cam.time>75*MS || now-headAt>=95*MS || cam.feedbackEpoch!=last.feedbackEpoch ||
+                yawWatch.timedOut(now)){
+                panFault=if(yawWatch.timedOut(now))"stall" else "reverse"
+                return stop(words.panUnexpected)
+            }
+            lastSweep=null;checkingPanAt=cam.time;checkReports=0;checkDirection=sign(panMove)
+            bodyPriorityAt=cam.time;blendAt=null;requestChestHome=false
+            target=target.copy(right=forward)
+            filter.reset(smoothed.copy(right=forward))
+        }
         if (!yawOnly && !pitchWatch.ok(upError,pu,tiltMove,now,cam.time,!coastTilt && needs(upError,lastCommand.pitch,true),
                 fast,chest,yieldingTilt || tiltSwing.unwinding(now),tiltIn))return stop(words.tiltUnexpected)
         val maxChange = (dt*response.slew).roundToInt().coerceIn(1,80)
@@ -366,7 +444,7 @@ internal class Follower {
         }
         return Stick(
             if(yawOnly || coastTilt || pitchWatch.brake)1024 else axis(upError,lastCommand.pitch,tiltCap,tiltLead,true),
-            if(coastPan || yawWatch.brake)1024 else axis(yawError,lastCommand.yaw,panCap,yawLead,false)
+            if(check!=null || checkingPan || coastPan || yawWatch.brake)1024 else axis(yawError,lastCommand.yaw,panCap,yawLead,false)
         ).also {lastCommand=it}
     }
 
@@ -449,6 +527,7 @@ internal class Follower {
             direction=0;recent=0;brakingUntil=0L;lastDemand=0L;coastFrame=-1L;coastAt=-1L
             brake=false;opposedAt=0L;hold=0
         }
+        fun timedOut(now:Long)=now-start>=1500*MS
         private var replies=0
         private var lastFrame=0L
         fun ok(error: Double,pos: Double,step:Double,now: Long,frame:Long,needed:Boolean,fast:Boolean,chest:Boolean,yielding:Boolean,returning:Boolean): Boolean {

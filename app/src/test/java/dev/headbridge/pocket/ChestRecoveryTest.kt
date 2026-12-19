@@ -310,6 +310,88 @@ class ChestRecoveryTest {
         assertTrue(pulse.take(2100*MS,1880*MS))
     }
 
+    @Test fun delayedFortyDegreeOffsetDoesNotPullLensAfterHome(){
+        for(held in listOf(false,true)){
+            val f=Follower()
+            val p=pose(0,.0,.0)
+            assertTrue(f.arm(p,0,false,Response.CHEST,afterTurn=true))
+            for(i in 1..10){
+                val t=i*100*MS
+                val yaw=if(held || i<4)42.0 else .0
+                val cmd=f.tick(Angles(yaw,12.0),t,p.copy(time=t),t,1.2)
+                assertTrue(f.active)
+                if(!held || i<=4)assertEquals(1024,cmd.yaw)
+                assertEquals(14.4,f.target.up,.001)
+            }
+            assertEquals(if(held)43.0 else .0,f.target.right,.001)
+        }
+    }
+
+    @Test fun speedDiagnosticIgnoresAbsentAndInconsistentValues(){
+        val check=SpeedCheck()
+        for(x in listOf(.0,1.0,7.0,Double.NaN)){
+            val raw=FloatArray(6)
+            raw[4]=x.toFloat()
+            check.sample(raw,Math.toDegrees(.02),20*MS)
+        }
+        check.sample(FloatArray(3),2.0,20*MS)
+        assertEquals(5,check.moving)
+        assertEquals(2,check.supplied)
+        assertEquals(1,check.matched)
+    }
+
+    @Test fun nativeHomeWaitsForEarbudYawAndKeepsOriginalPitch(){
+        for(dir in listOf(-1,1)){
+            val f=Follower()
+            val p=pose(0,.0,.0,179.0)
+            val base=p.copy(pitch=4.0)
+            assertTrue(f.arm(p,0,false,Response.CHEST,base,true,afterTurn=true))
+            val looks=listOf(-165,-125,-76,-30,22,23,23,23,23)
+            for((i,look) in looks.withIndex()){
+                val t=(i+1)*100L
+                val cmd=f.tick(Angles(dir*look.toDouble(),-14.0),t*MS,p.copy(time=t*MS),t*MS,1.2)
+                assertTrue(f.active)
+                assertEquals(-18.48,f.target.up,.001)
+                if(i<5){
+                    assertEquals(.0,f.target.right,.001)
+                    assertEquals(1024,cmd.yaw)
+                }
+            }
+            assertEquals(dir*27.6,f.target.right,.001)
+        }
+    }
+
+    @Test fun halfTurnOvershootBrakesThenReturnsWithoutLosingPitch(){
+        for(dir in listOf(-1,1))for(fault in listOf("none","jam","reverse","lost")){
+            val f=Follower()
+            assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST,boost=true))
+            val joints=listOf(-10,-20,-32,-40,-43,-40,-24,-8,6,17,29,41,42,42,36,25,13,5,0,0,0,0,0)
+            var inward=false
+            for((i,x) in joints.withIndex()){
+                val t=(i+1)*100L
+                val joint=if(fault=="reverse" && i>=12)41+(i-11)*5 else x
+                val base=min(i+1,6)*30.0-if(i>=11)5.0 else .0
+                var cam=pose(t,dir*joint.toDouble(),7.92,dir*base)
+                if(i==12 && fault=="jam")cam=cam.copy(jam=true)
+                if(i==12 && fault=="lost")cam=cam.copy(lens=null)
+                val cmd=f.tick(Angles(-dir*16.0,6.0),t*MS,cam,t*MS,1.2)
+                if(!f.active){
+                    assertEquals(Stick.ZERO,cmd)
+                    assertTrue("unexpected stop $i "+f.state,fault!="none" && i>=12)
+                    break
+                }
+                assertEquals(7.92,f.target.up,.001)
+                if(i==11)assertEquals(1024,cmd.yaw)
+                if(i in 13..16 && (cmd.yaw-1024)*dir<0)inward=true
+            }
+            assertEquals(fault=="none",f.active)
+            if(f.active){
+                assertTrue(inward)
+                assertEquals(-dir*19.2,f.target.right,.001)
+            }
+        }
+    }
+
     @Test fun observedNativeSwingNeverMasksSustainedOpposition(){
         val f=Follower()
         f.arm(pose(0,.0,.0),0,false,Response.CHEST)

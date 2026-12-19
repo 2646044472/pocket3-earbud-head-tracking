@@ -1,4 +1,6 @@
-# Hardware guide · Vela 0.7.10
+# Hardware guide · Vela 0.7.11
+
+With chest compensation ready, face the same direction as the mount and hold Recenter to correct yaw only. A tap still resets both axes. Optional earbud angular velocity is compared with rotation changes for local diagnostics only.
 
 Keep the gimbal clear. During active chest tracking, a confirmed rapid turn approaching the travel edge can request native lens recenter. This can move the camera abruptly. Head and handle references are retained, and resumption requires measured center feedback.
 

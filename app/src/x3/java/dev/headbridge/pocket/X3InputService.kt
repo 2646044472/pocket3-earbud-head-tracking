@@ -44,10 +44,10 @@ open class X3InputService:Service() {
     protected fun reportFrame(raw:FloatArray,stamp:Long,reset:Boolean){
         if(!listening || raw.size<3 || stamp<=0)return
         val m=Message.obtain(null,SAMPLE,if(reset)1 else 0,0)
-        // Only the rotation vector and its ORIGINAL boot-clock timestamp.
+        // Rotation and optional angular velocity, with the original boot-clock timestamp.
         // Sensor event arrays belong to Android and will be reused.
         m.data=Bundle(2).apply{
-            putFloatArray("rotation",raw.copyOf(3))
+            putFloatArray("rotation",raw.copyOf(if(raw.size>=6)6 else 3))
             putLong("stamp",stamp)
         }
         send(m)
@@ -143,7 +143,7 @@ internal class X3Reader(
             }
             SAMPLE->{
                 if(!subscribed)return
-                val raw=m.data.getFloatArray("rotation")?.takeIf{it.size==3}?:return
+                val raw=m.data.getFloatArray("rotation")?.takeIf{it.size==3 || it.size==6}?:return
                 val stamp=m.data.getLong("stamp")
                 val age=SystemClock.elapsedRealtimeNanos()-stamp
                 if(stamp<startedAt || stamp<=previousStamp || age < -20*MS){

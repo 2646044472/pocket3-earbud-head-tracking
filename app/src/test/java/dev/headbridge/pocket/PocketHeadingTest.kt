@@ -17,6 +17,26 @@ class PocketHeadingTest {
         for((j,v) in listOf(q.w,q.x,q.y,q.z).withIndex())b.putFloat(24+4*j,(sign*v).toFloat())
         return b.array()
     }
+    @Test fun yawAlignmentWhileLookingDownPreservesLevelAndPitchThroughWrap(){
+        val chest=ChestReference()
+        val ref=Rotation.IDENTITY
+        for(i in 0..6){
+            val p=CameraPose(.0,.0,i*100*MS,lens=Angles(wrap(170.0+i*30),.0))
+            chest.update(ref,p,p.time)
+        }
+        val down=Angles(-138.0,-24.0)
+        val t=600*MS
+        assertEquals(42.0,chest.chestGaze(down,t,null).right,.001)
+        assertTrue(chest.alignYaw(down,t,null))
+        assertEquals(.0,chest.chestGaze(down,t,null).right,.001)
+        assertEquals(-24.0,chest.chestGaze(down,t,null).up,.001)
+        assertEquals(Angles(25.0,.0),chest.chestGaze(Angles(-113.0,.0),t,null))
+        assertFalse(chest.alignYaw(down,t+500*MS,null))
+        chest.reset()
+        chest.update(ref,CameraPose(.0,.0,t,lens=Angles(10.0,.0)),t)
+        assertEquals(Angles(.0,.0),chest.chestGaze(Angles(.0,.0),t,null))
+    }
+
     @Test fun jointPanDoesNotChangeHandleHeading(){
         val telemetry=Telemetry()
         var count=0L

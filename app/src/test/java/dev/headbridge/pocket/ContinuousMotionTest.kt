@@ -74,7 +74,7 @@ class ContinuousMotionTest {
                     when(attempt.poll(now,(lastHome+80)*MS,p,true,(lastHome+40)*MS)){
                         HomeWindow.State.WAIT->continue
                         HomeWindow.State.READY->{
-                            assertTrue(f.arm(p,now,false,Response.CHEST,p.forward(),true))
+                            assertTrue(f.arm(p,now,false,Response.CHEST,p.forward(),true,afterTurn=true))
                             panLag=-pan;tiltLag=-tilt
                             home=null
                             continue

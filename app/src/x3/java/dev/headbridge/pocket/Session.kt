@@ -162,7 +162,13 @@ internal class Session(val app:Application){
     val cameraReady get()=camera?.healthy(System.nanoTime())==true
     val actual get()=camera?.pose?.takeIf{it.valid(System.nanoTime())}
     val canCheck get()=!homing && live && !busy && !stream.centering && !setupBusy && !stream.testing
-    val shownTarget get()=if(!live)null else if(homing)Angles(0.0,0.0) else if(active)follower.smoothed else preview
+    val shownTarget get()=when{
+        !live->null
+        home?.fromTurn==true->Angles(.0,follower.smoothed.up)
+        homing->Angles(.0,.0)
+        active->follower.smoothed
+        else->preview
+    }
     val measured:Angles? get(){
         val p=actual?:return null
         val base=origin?:return null
@@ -219,10 +225,16 @@ internal class Session(val app:Application){
             else "精校已保留，重新连接后请面朝前方点回正"
         usesMount && cameraReady && centered && stream.calibrated && !mountReady ->
             if(chest.failed(System.nanoTime()))words.mountLost else words.mountWaiting
+        active && follower.checkingPan ->
+            if(words.english)"Checking pan return" else "正在核对水平回摆"
+        active && follower.awaitingYaw ->
+            if(words.english)"Following chest · Hold Recenter if facing forward" else "先跟胸口 · 若已朝前，长按回正只校水平"
         active && follower.centeringChest ->
             if(words.english)"Returning to chest heading" else "急转中 · 正在追回胸口方向"
         active && follower.recovering ->
             if(words.english)"Following back into frame" else "正在平稳追回当前视角"
+        active && mountReady && abs(current?.right?:.0)>=35 ->
+            if(words.english)"Facing forward? Hold Recenter for yaw only" else "若已朝前但左右偏，长按回正只校水平"
         active && response.fast && (abs(follower.target.right)>=response.panLimit || abs(follower.target.up)>=response.tiltLimit) ->
             if(words.english)"At framing limit · still tracking" else "已到取景边缘，仍在跟随"
         active && background->words.lockStops
@@ -406,9 +418,16 @@ internal class Session(val app:Application){
                             stop(if(usesMount && !mountReady)words.mountLost else words.motionLost)
                             return
                         }
-                        val base=if(usesMount && !rebase)p?.forward() else p
+                        // Automatic home belongs to the pan axis only.
+                        // Keep the original vertical composition even if
+                        // the firmware moved both axes during native home.
+                        val base=when{
+                            attempt.fromTurn->p?.forward()?.copy(pitch=origin?.pitch?:.0)
+                            usesMount && !rebase->p?.forward()
+                            else->p
+                        }
                         if(p==null || base==null || !g.arm(now,usesMount) ||
-                            !follower.arm(p,now,false,response,base,pitchPlus)){
+                            !follower.arm(p,now,false,response,base,pitchPlus,afterTurn=attempt.fromTurn)){
                             stop(words.feedbackExpired);return
                         }
                         origin=base
@@ -693,6 +712,17 @@ internal class Session(val app:Application){
         }
         return result
     }
+    fun centerYaw():Boolean{
+        if(!visible || !mountReady || pendingStart || homing || setupBusy || stream.testing)return false
+        val now=System.nanoTime()
+        val raw=stream.angles(now)?:return false
+        val h=stream.last?:return false
+        if(!chest.alignYaw(raw,h.time,chest.sampleTime?.let(stream::anglesAt)))return false
+        checkpoint=null
+        resetPreview()
+        wake()
+        return true
+    }
     fun center(){
         if(pendingStart || reconnecting || setupBusy || stream.testing || homing || !visible)return
         val now=System.nanoTime()
@@ -843,7 +873,8 @@ internal class Session(val app:Application){
                 words.stoppedAtPosition,words.notificationStop->"manual"
                 else->"other"
             }
-            android.util.Log.i("VelaSetup","Stop: "+stopCode)
+            android.util.Log.i("VelaSetup","Stop: "+stopCode+
+                if(why==words.panUnexpected)" "+follower.panFault else "")
             stats?.end(System.nanoTime(),why)
             report?.stage(words.trackingStopped)
         }

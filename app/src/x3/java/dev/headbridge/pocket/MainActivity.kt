@@ -299,6 +299,13 @@ class MainActivity:Activity(){
                 setAutoSizeTextTypeUniformWithConfiguration(12,15,1,android.util.TypedValue.COMPLEX_UNIT_SP)
             },if(narrow)74 else 70,36)
             click(Ink.high,17){s.center();haptics;update(true)}
+            setOnLongClickListener{
+                val note=if(s.centerYaw())tr("水平已归零，保留俯仰","Yaw centered, pitch kept")
+                    else tr("请先连接相机和耳机，等转身补偿就绪","Wait for chest tracking to be ready")
+                android.widget.Toast.makeText(context,note,android.widget.Toast.LENGTH_SHORT).show()
+                haptics;update(true)
+                true
+            }
         }
         primary=action(words.connectX3){mainAction()}.one().apply{
             setAutoSizeTextTypeUniformWithConfiguration(12,16,1,android.util.TypedValue.COMPLEX_UNIT_SP)

@@ -210,7 +210,7 @@ class Panel:
                 True,
             )
         more = add(self.home, box(False, 6))
-        add(more, label(ui("0.7.10   ·   USB", "0.7.10   ·   本机 USB"), "small"), True)
+        add(more, label(ui("0.7.11   ·   USB", "0.7.11   ·   本机 USB"), "small"), True)
         add(
             more,
             button(

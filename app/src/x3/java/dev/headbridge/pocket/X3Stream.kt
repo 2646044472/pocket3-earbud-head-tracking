@@ -3,6 +3,29 @@ package dev.headbridge.pocket
 import java.util.Locale
 import kotlin.math.*
 
+internal class SpeedCheck {
+    var moving=0
+        private set
+    var matched=0
+        private set
+    var supplied=0
+        private set
+
+    // Compare magnitudes only. This does not establish a yaw direction,
+    // an independent sensor, or a replacement heading.
+    fun sample(raw:FloatArray,degrees:Double,gap:Long){
+        if(gap !in 5*MS..55*MS || degrees<.5)return
+        val speed=degrees*1e9/gap
+        if(speed !in 40.0..650.0)return
+        moving++
+        if(raw.size<6)return
+        val rate=Math.toDegrees(hypot(hypot(raw[3].toDouble(),raw[4].toDouble()),raw[5].toDouble()))
+        if(!rate.isFinite() || rate<1)return
+        supplied++
+        if(abs(rate-speed)<=max(20.0,.3*speed))matched++
+    }
+}
+
 /**
  * A single epoch is bound to one audio route and one Bluetooth sensor.
  * Inputs come from the named TYPE_HEAD_TRACKER only. All public clocks here
@@ -11,6 +34,7 @@ import kotlin.math.*
 internal class X3Stream(private var saved:X3Axes?=null) {
     enum class Event { ACCEPTED, DROPPED, RESET }
     private val head=HeadWindow()
+    private var speeds=SpeedCheck()
     private var generation=1
     private var axes:X3Axes?=null
     private var easyZero:Rotation?=null
@@ -130,6 +154,7 @@ internal class X3Stream(private var saved:X3Axes?=null) {
         if(head.last!=null)losses++
         generation++;axes=null;calibration=null;easyZero=null
         checked?.abort();checked=null
+        speeds=SpeedCheck()
         head.reset();verified=false;first=null;before=null
         changes=0;segmentCount=0;autoCenter=true;settledFrom=null
         windowCount=0;windowChanges=0
@@ -165,7 +190,9 @@ internal class X3Stream(private var saved:X3Axes?=null) {
             intervals++
             total+=gap
             worst=max(worst,gap)
-            if(p.q.difference(q)>.01){
+            val turn=p.q.difference(q)
+            speeds.sample(raw,turn,gap)
+            if(turn>.01){
                 changes++
                 if(p.time>windowStart)windowChanges++
             }
@@ -191,6 +218,9 @@ internal class X3Stream(private var saved:X3Axes?=null) {
         if(valid>0)append(String.format(Locale.ROOT,
             words.ageStats,
             latencySum.toDouble()/valid/MS, maxLatency.toDouble()/MS,worst.toDouble()/MS,peak))
+        if(speeds.moving>=12)append(if(words.english)
+            "\nTurn speed · nonzero / moving ${speeds.supplied}/${speeds.moving} · consistent ${speeds.matched}"
+            else "\n转速 · 非零 / 转动样本 ${speeds.supplied}/${speeds.moving} · 幅度吻合 ${speeds.matched}")
         append("\n").append(when{
             calibrated->words.axesReady
             verified->words.motionVerified

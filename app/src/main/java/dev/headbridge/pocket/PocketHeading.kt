@@ -43,6 +43,7 @@ internal class ChestReference {
     private var lastTime=Long.MIN_VALUE
     private var heading=.0
     private var speed=.0
+    private var yawCorrection=.0
     private var initialUp=.0
     private var tilt=.0
     private var tiltSpeed=.0
@@ -57,7 +58,7 @@ internal class ChestReference {
     fun reset(){
         base=null;zero=null;previous=null;earlier=null;lastTime=Long.MIN_VALUE
         heading=.0;speed=.0;missing=null;fault=false
-        initialUp=.0;tilt=.0;tiltSpeed=.0
+        yawCorrection=.0;initialUp=.0;tilt=.0;tiltSpeed=.0
     }
 
     /** Drop only interpolation history after independently verifying
@@ -108,13 +109,26 @@ internal class ChestReference {
         heading=h;tilt=u;previous=p;missing=null
     }
 
+    // Bias is in the horizontal world plane, before undoing chest lean.
+    // It never replaces the pitch reference or the earbud quaternion.
+    fun alignYaw(head:Angles,headAt:Long,matched:Angles?):Boolean{
+        val current=previous?:return false
+        if(!aligned || waiting || fault || abs(headAt-current.time)>150*MS ||
+            !head.right.isFinite() || !head.up.isFinite() || abs(head.up)>75)return false
+        val raw=relative(head,headAt,matched)
+        if(abs(raw.up)>75 || !raw.right.isFinite())return false
+        yawCorrection=raw.right
+        return true
+    }
+
     /** Reconstruct the forward ray in chest coordinates. The existing
      * time alignment gives separate differences on the two world axes.
      * Remove yaw first, then undo chest lean around the chest's right
      * axis, not around the already turned head. No roll is inferred.
      * Keep extreme pitch on the input guard path, not a flipped yaw. */
     fun chestGaze(head:Angles,headAt:Long,matched:Angles?):Angles{
-        val planar=relative(head,headAt,matched)
+        val raw=relative(head,headAt,matched)
+        val planar=raw.copy(right=wrap(raw.right-yawCorrection))
         val lean=wrap(head.up-planar.up)
         if(!aligned || waiting || abs(lean)<1e-6 || abs(planar.up)>75 ||
             abs(head.up)>=89.9)return planar
