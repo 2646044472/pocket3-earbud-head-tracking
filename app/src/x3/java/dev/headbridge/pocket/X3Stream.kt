@@ -70,7 +70,7 @@ internal class X3Stream(private var saved:X3Axes?=null) {
     fun anglesAt(at:Long):Angles? {
         val ref=reference?:return null
         val q=head.at(at)?:return null
-        return axes?.project(ref.inverse()*q)
+        return axes?.gaze(ref.inverse()*q)
     }
     val centering get()=head.centering
     val calibrated get()=axes!=null
@@ -94,7 +94,7 @@ internal class X3Stream(private var saved:X3Axes?=null) {
     fun angles(now:Long):Angles? {
         val ref=easyZero?:head.baseline?:return null
         if(!verified || !fresh(now))return null
-        return (axes?:X3Axes.STANDARD).project(ref.inverse()*head.last!!.q)
+        return (axes?:X3Axes.STANDARD).gaze(ref.inverse()*head.last!!.q)
     }
     fun centerInstant(now:Long):HeadWindow.Center {
         if(!verified || testing || !fresh(now))return HeadWindow.Center.NO_INPUT

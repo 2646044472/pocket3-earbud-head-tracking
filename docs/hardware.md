@@ -1,4 +1,6 @@
-# Hardware guide · Vela 0.7.12
+# Hardware guide · Vela 0.7.13
+
+Two consistent reports of outward joint travel against handle rotation allow a 100 ms projection. Near an end of travel, Vela can request native return earlier. It checks measured center before blending gaze back in. An X3 calibration with positive Z yaw uses a gravity-aligned yaw axis to reduce pitch coupling during turns.
 
 Chest mode can align yaw to the new forward direction after a sustained large handle sweep and a changing head offset. Holding a glance during the sweep may also redefine horizontal forward. The manual pitch reference remains intact. Up to two minutes of synchronized angles and quaternions are kept in memory for an explicit authorized ADB activity dump with the vela-angles argument.
 

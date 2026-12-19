@@ -55,6 +55,18 @@ class X3StreamTest {
         assertNull(X3Source.active(floatArrayOf(0f,Float.NaN,0f)))
         assertNull(X3Source.active(floatArrayOf(5f,0f,0f)))
     }
+    @Test fun positiveZTurnKeepsNodAcrossMultipleRevolutions(){
+        val axes=X3Axes.fit(Axis3(.26,.34,.90),Axis3(-.937,.315,.152))!!
+        val up=axes.encode().split(",").drop(3).map{it.toDouble()}
+        val n=Axis3(up[0],up[1],.0).unit()!!
+        for(y in -720..720 step 5)for(p in listOf(-22.0,.0,31.0)){
+            val a=Math.toRadians(p)
+            val delta=Rotation.vector(n.x*a,n.y*a,.0)!!*Rotation.fromAngles(-y.toDouble(),.0)
+            val got=axes.gaze(delta)
+            assertEquals(.0,wrap(got.right-y),.0001)
+            assertEquals(p,got.up,.0001)
+        }
+    }
     @Test fun referenceFrameAndSign() {
         val q0=Rotation.vector(.5,-.1,2.85)!!
         for(y in -60..60 step 2)for(p in -30..30 step 5) {

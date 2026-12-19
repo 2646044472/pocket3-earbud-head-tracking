@@ -260,7 +260,15 @@ internal class Follower {
             val rate=if(mount && !waitHeading && elapsed in 42*MS..235*MS)body*1e9/elapsed else .0
             // A single fast stabilized sweep or two consistent handle steps.
             // Refresh during repeated turns, never from a duplicate packet.
-            if(abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
+            // Project one 10 Hz report ahead only after two fresh reports
+            // agree on handle direction and opposing joint movement.
+            val outward=priorCounter && yieldingPan && priorPanRate*sign(rate)>=65 &&
+                abs(rate)>=65 && panMove*panPos>0 && elapsed in 42*MS..158*MS
+            val projected=if(outward)panPos+panMove*(100.0*MS/elapsed) else panPos
+            // A held side glance can already be near the edge. Only interrupt it if the joint is falling behind.
+            val approaching=outward && (projected>=40 || projected<=-65) &&
+                (abs(panPos-head.right*gain)>=20 || projected>=52 || projected<=-92)
+            if(approaching || abs(rate)>=160 && (priorPanRate*sign(rate)>=130 ||
                 (yieldingPan && abs(rate)>=220))){
                 if(yieldingPan && priorCounter && priorPanRate*rate>0 && !checkingPan)
                     lastSweep=cam.time
@@ -301,8 +309,10 @@ internal class Follower {
             // Ask for native return while still moving toward the limit,
             // never as a retry on a stationary, obstructed or failed axis.
             requestChestHome=!checkingPan && centeringChest && priorCounter && yieldingPan &&
-                priorPanRate*rate>0 && abs(rate)>90 && panMove*panPos>0 &&
-                (panPos in 52.0..63.0 || panPos in -126.0..-92.0) &&
+                priorPanRate*rate>0 && (abs(rate)>90 || approaching) && panMove*panPos>0 &&
+                (panPos in 52.0..63.0 || panPos in -126.0..-92.0 ||
+                    (approaching && ((panPos in 36.0..52.0 && projected>=52) ||
+                        (panPos in -92.0..-70.0 && projected<=-92)))) &&
                 elapsed in 42*MS..235*MS && now-cam.time<=75*MS && now-headAt<95*MS &&
                 cam.feedbackEpoch==last.feedbackEpoch
             priorPanRate=if(elapsed<=158*MS)rate else .0
@@ -344,12 +354,12 @@ internal class Follower {
             }
         }
         val gazeTarget=followTarget(if(holdHead)Angles(.0,.0) else head,gain,yawOnly,response,boostTilt,origin)
-        val blend=blendAt
-        if(blend!=null && now-blend>=260*MS){bodyPriorityAt=null;blendAt=null;awaitingYaw=false}
+        if(blendAt?.let{now-it>=260*MS}==true){bodyPriorityAt=null;blendAt=null;awaitingYaw=false}
         if(chest && returnForward){
             bodyPriorityAt=cam.time
             blendAt=null
         }
+        val blend=blendAt
         val returning=bodyPriorityAt!=null
         val forward=-wrap(origin.yaw)
         target=if(returning){

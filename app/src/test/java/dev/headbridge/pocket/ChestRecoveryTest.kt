@@ -132,6 +132,18 @@ class ChestRecoveryTest {
         }
     }
 
+    @Test fun moderateTurnWithPersistentLagCentersBeforeTheShortEnd(){
+        val f=Follower()
+        assertTrue(f.arm(pose(0,.0,.0),0,false,Response.CHEST))
+        for(i in 1..6){
+            val t=i*100L
+            f.tick(Angles(12.0,5.0),t*MS,pose(t,i*7.5,.0,-i*8.0),t*MS,1.2)
+            assertTrue(f.active)
+            assertEquals(i==6,f.requestChestHome)
+            if(i>=5)assertTrue(f.centeringChest)
+        }
+    }
+
     @Test fun nativeReturnNeedsConfirmedSweepAndMeasuredCenter(){
         for(dir in listOf(1,-1)){
             val f=Follower()
@@ -143,7 +155,7 @@ class ChestRecoveryTest {
                 val p=pose(at,-dir*angle.toDouble(),.0,dir*(i+1)*30.0)
                 f.tick(Angles(24.0,.0),at*MS,p,at*MS,1.2)
                 assertTrue(f.active)
-                assertEquals(i==steps.lastIndex,f.requestChestHome)
+                assertEquals(i>=steps.lastIndex-1,f.requestChestHome)
             }
             fun trial(offset:Double,epoch:Long=0,ack:Boolean=true):HomeWindow.State{
                 val h=HomeWindow(at*MS,0)

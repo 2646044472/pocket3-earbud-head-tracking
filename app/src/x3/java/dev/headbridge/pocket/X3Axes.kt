@@ -53,6 +53,16 @@ internal class X3Axes private constructor(private val right:Axis3,private val up
     }
     fun encode()=listOf(right.x,right.y,right.z,up.x,up.y,up.z).joinToString(",")
 
+    // On the X3 positive-Z yaw convention, a turn about gravity multiplies
+    // the reported orientation on the right. Undo that order before extracting
+    // gaze. Keep the calibrated nod direction in the horizontal plane.
+    private val nod=if(right.z>.85) Axis3(up.x,up.y,.0).unit() else null
+    fun gaze(delta:Rotation):Angles {
+        val pitch=nod ?: return project(delta)
+        val v=Axis3.of(delta)
+        return Rotation(delta.w,v dot pitch,pitch.x*v.y-pitch.y*v.x,-v.z).angles()
+    }
+
     fun project(delta:Rotation):Angles {
         val v=Axis3.of(delta)
         return Rotation(delta.w, v dot up, v dot forward, -(v dot right)).angles()
