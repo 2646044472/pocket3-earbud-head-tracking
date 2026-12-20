@@ -80,6 +80,9 @@ internal class ChestReference {
             homeSamples.nearForward()
         val duration=when{implausible->750;fast->200;else->450}
         if(p.time-a.time<duration*MS || homeSamples.size<(if(fast)3 else 5))return false
+        // A slow intentional pan can stay inside the small offset band
+        // for several reports. Avoid learning a zero while still in transit.
+        if(homeSamples.sweeping())return false
         val offset=homeSamples.median()
         homeAt=null;steadyHome=null
         if(abs(offset)<.35)return false
@@ -239,6 +242,12 @@ private class YawSamples {
     fun start(y:Double){values.clear();values.add(y)}
     fun accepts(y:Double)=abs(wrap(y-values.first()))<=2.0
     fun add(y:Double){values.add(values.first()+wrap(y-values.first()))}
+    fun sweeping():Boolean{
+        if(size<3)return false
+        val a=values[size-2]-values[size-3]
+        val b=values.last()-values[size-2]
+        return a*b>0 && abs(a+b)>.35
+    }
     fun nearForward()=values.all{abs(it)<=2.5} && values.max()-values.min()<=.75
     fun median():Double{
         val v=values.sorted()
@@ -261,6 +270,9 @@ private class TurnBias {
     private var endLook=.0
     private var varyingSteps=0
     private var lastChangeArc=.0
+    private var firstChangeArc=.0
+    private var changeWeight=.0
+    private var weightedArc=.0
     private var quiet:Long?=null
     private val samples=YawSamples()
     private var anchorBody=.0
@@ -271,7 +283,8 @@ private class TurnBias {
     fun reset(){bias=.0;interrupt()}
     fun interrupt(){stamp=null;clear()}
     private fun clear(){
-        arc=.0;steps=0;varyingSteps=0;lastChangeArc=.0;quiet=null;verifying=false
+        arc=.0;steps=0;varyingSteps=0;firstChangeArc=.0;lastChangeArc=.0
+        weightedArc=.0;changeWeight=.0;quiet=null;verifying=false
     }
     fun observe(t:Long,heading:Double,joint:Double,raw:Double,up:Double,homing:Boolean):Boolean{
         val prev=stamp
@@ -292,14 +305,28 @@ private class TurnBias {
         if(continuing || rate>=35 && abs(turn)>=2.0){
             if(arc*turn<0 && abs(turn)>5)clear()
             if(steps==0)firstLook=prior
-            if(abs(wrap(y-prior))>=1.0)varyingSteps++
-            if(abs(wrap(y-prior))>=2.0)lastChangeArc=arc+turn
+            val change=abs(wrap(y-prior))
+            if(change>=1.0){
+                changeWeight+=change
+                weightedArc+=(arc+turn*.5)*change
+                if(varyingSteps==0)firstChangeArc=arc
+                varyingSteps++
+                lastChangeArc=arc+turn
+            }
             arc+=turn;steps++;lastTurn=t;endLook=y;quiet=null
-            // A small deliberate glance made at the start of a long
-            // sweep can stay constant for an entire subsequent quarter turn.
-            if(abs(y)<24 && abs(arc-lastChangeArc)>95)verifying=false
-            else if(steps>=3 && abs(arc)>=95 && abs(wrap(endLook-firstLook))>=12 &&
-                varyingSteps>=2)verifying=true
+            // A glance can be made while stepping into or out of a turn.
+            // To infer drift, the disagreement must build throughout the
+            // turn. Never erase an ordinary off-axis plateau just for size.
+            // Discount a single early footstep followed by a late look.
+            // When the head led the turn and the chest is catching up,
+            // a smaller remaining glance is still intentional.
+            val averageArc=if(changeWeight>0)weightedArc/changeWeight else .0
+            val catchingUp=abs(firstLook)>10 && firstLook*y>0 && abs(y)<abs(firstLook)
+            val distributed=!catchingUp && abs(averageArc-.5*arc)<=.23*abs(arc) &&
+                abs(lastChangeArc-firstChangeArc)>=.55*abs(arc) &&
+                abs(firstChangeArc)<=.40*abs(arc) && abs(arc-lastChangeArc)<=.40*abs(arc)
+            verifying=steps>=3 && abs(arc)>=95 && abs(wrap(endLook-firstLook))>=12 &&
+                varyingSteps>=2 && (distributed || abs(y)>CHEST_YAW_PLAUSIBLE)
             return false
         }
         if(steps==0)return false
@@ -319,7 +346,7 @@ private class TurnBias {
             quiet=t;anchorBody=heading;samples.start(y);return false
         }
         samples.add(y)
-        if(t-start<450*MS || samples.size<5)return false
+        if(t-start<450*MS || samples.size<5 || samples.sweeping())return false
         bias=wrap(bias+samples.median());look=apply(raw);clear()
         return true
     }

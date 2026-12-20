@@ -91,6 +91,7 @@ internal class Follower {
     val waitingForHeading get()=settling || (active && centeringChest && awaitingYaw)
     private var quietSince:Long?=null
     private var quietHeading=.0
+    private var steadyReports=0
     private val sway=ArrayDeque<CameraPose>()
     // Several strides may keep breaking the single-step test. Require a
     // bounded arc AND repeated reversals, not just an expired timer.
@@ -150,7 +151,7 @@ internal class Follower {
         // Native return can complete before the wearer finishes turning.
         // Keep camera forward until fresh relative yaw agrees across reports.
         awaitingYaw=afterTurn && mode==Response.CHEST
-        postHome=awaitingYaw;sway.clear();quietSince=null;settleUntil=now+600*MS
+        postHome=awaitingYaw;sway.clear();steadyReports=0;quietSince=null;settleUntil=now+600*MS
         opticalRun=.0;recentSweep=null;recentJointMotion=null;rescueUsed=false
         sweepDirection=.0;lastOpticalRate=.0
         lastLookStamp=null;stableYawSince=null
@@ -344,7 +345,20 @@ internal class Follower {
                     }
                 }
                 val quiet=quietSince?.let{cam.time-it>=370*MS}==true
-                if(cam.time>=settleUntil && (quiet || jogging)){
+                // Three independent head/handle pairs let a clean native
+                // stop release sooner. Retain the longer path for footfalls,
+                // grazing the center, small pending corrections and stale data.
+                val stablePair=validPair && !holdHead && !returnForward && elapsed<=145*MS &&
+                    now-headAt<95*MS && now-cam.time<=95*MS && abs(panPos)<=2.5 &&
+                    abs(panMove)<=.8 && abs(tiltMove)<=1 && abs(body)<=.8 &&
+                    abs(bodyTilt?:.0)<=1 && abs(head.right)<=65 &&
+                    (abs(head.right)<=2.5 || abs(head.right)>=6) &&
+                    (lastLookStamp==null || (headAt>lastLookStamp!! && lastLook!=null &&
+                        abs(wrap(head.right-lastLook.right))<=1 && abs(head.up-lastLook.up)<=1.5))
+                steadyReports=if(stablePair)steadyReports+1 else 0
+                val early=steadyReports>=3 && cam.time>=settleUntil-300*MS && cam.time<settleUntil &&
+                    quietSince?.let{cam.time-it>=160*MS && abs(wrap(cam.handleYaw!!-quietHeading))<=1}==true
+                if(early || (cam.time>=settleUntil && (quiet || jogging))){
                     postHome=false
                     sway.clear()
                     // Start from the measured tilt, never the pre-home target.
@@ -623,7 +637,7 @@ internal class Follower {
                 lastCommand=Stick.ZERO
                 if(abs(panPos)<=5){
                     // Already physically centered. Remove the stale demand.
-                    postHome=true;sway.clear();quietSince=null;settleUntil=now+600*MS;bodyPriorityAt=cam.time;blendAt=null
+                    postHome=true;sway.clear();steadyReports=0;quietSince=null;settleUntil=now+600*MS;bodyPriorityAt=cam.time;blendAt=null
                     awaitingYaw=true;stableYawSince=null
                     target=target.copy(right=forward)
                     filter.reset(smoothed.copy(right=forward))

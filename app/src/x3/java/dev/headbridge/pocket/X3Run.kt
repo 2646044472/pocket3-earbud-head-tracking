@@ -92,6 +92,12 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
     private var count=0
     private var confirmed=false
     private var priorTurnPose:CameraPose?=null
+    private var precise:CameraPose?=null
+    private var preciseLast=0L
+    private var preciseCount=0
+    private var lastJoint:CameraPose?=null
+    private var lastPanStep=.0
+    private var lastTiltStep=.0
     private var retryAt:Long?=null
     private var closer=0
     private var lastProgress:Long?=null
@@ -140,12 +146,27 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
             // automatic resumption. Do not adopt a new origin on timeout.
             if(sent<=0 || sent<pressed || sent-pressed>250*MS || pose.time<=sent ||
                 kotlin.math.abs(wrap(pose.yaw))>8 || (level && kotlin.math.abs(pose.pitch)>10) || !pose.inChestRange()){
-                anchor=null;count=0
+                anchor=null;count=0;precise=null;lastJoint=null;lastPanStep=.0;lastTiltStep=.0
                 return State.WAIT
             }
         }
         if(!fromTurn && dt>4200*MS)return State.FAILED
         val accepted=ack>pressed && ack<=now
+        if(fromTurn && accepted && pose!=null && pose.time>ack && pose.time>preciseLast){
+            val base=precise
+            val gap=pose.time-preciseLast
+            preciseLast=pose.time
+            if(kotlin.math.abs(wrap(pose.yaw))>2.5 || kotlin.math.abs(pose.pitch)>3 || now-pose.time>110*MS){
+                precise=null
+            }else if(base==null || gap !in 55*MS..145*MS ||
+                kotlin.math.abs(pose.yaw-base.yaw)>1 || kotlin.math.abs(pose.pitch-base.pitch)>1 ||
+                kotlin.math.abs(wrap(pose.handleYaw!!-base.handleYaw!!))>1 ||
+                kotlin.math.abs(wrap(pose.handleUp!!-base.handleUp!!))>1){
+                precise=pose;preciseCount=1
+            }else if(++preciseCount>=3 && pose.time-base.time>=160*MS && pose.time-pressed>=300*MS){
+                return State.READY
+            }
+        }
         if(confirmed!=accepted || !healthy || pose==null || !pose.valid(now)){
             anchor=null;count=0
             confirmed=accepted
@@ -155,6 +176,12 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
         val gap=pose.time-latest
         latest=pose.time
         val prev=anchor
+        val panStep=lastJoint?.let{wrap(pose.yaw-it.yaw)}?:.0
+        val tiltStep=lastJoint?.let{wrap(pose.pitch-it.pitch)}?:.0
+        fun crossing(step:Double,last:Double)=step*last>0 && kotlin.math.abs(step+last)>1.25
+        val passing=fromTurn && gap<=230*MS &&
+            (crossing(panStep,lastPanStep) || crossing(tiltStep,lastTiltStep))
+        lastJoint=pose;lastPanStep=panStep;lastTiltStep=tiltStep
         // Running can keep a centered joint moving. With a native ACK,
         // accept a cluster around physical forward, never a single crossing.
         // A lost ACK needs the longer five-report proof below. Allow a
@@ -173,7 +200,7 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
             return State.WAIT
         }
         count++
-        if(count<3 || pose.time-prev.time<165*MS)return State.WAIT
+        if(passing || count<3 || pose.time-prev.time<165*MS)return State.WAIT
         if(accepted)return State.READY
         // A valid send plus 5 independent reports over at least 360 ms
         // establishes a new reference, not proof of mechanical zero.
