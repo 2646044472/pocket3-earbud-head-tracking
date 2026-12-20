@@ -2,6 +2,10 @@
 
 You can contribute without owning a Pocket 3. The [test guide](docs/testing.md) covers a virtual gimbal and synthetic earbud motion. If you have devices available, start with the [hardware guide](docs/hardware.md).
 
+## Protocol and motion notes
+
+For the two halves of the experiment, see [Enco X3 on HyperOS](docs/enco-x3-hyperos-zh.md) and [X3 to chest-mounted Pocket 3](docs/enco-x3-pocket3-zh.md) in Chinese, or the [implementation notes in English](docs/hardware.md#reading-enco-x3-motion-on-hyperos). You can reproduce the sensor checks without a camera. For camera tests, record the relative head angle, target and measured joint separately so a sign error can be distinguished from motor lag.
+
 ## High-value experiments
 
 1. **Input only.** Reproduce changing Enco X3 samples in this app. Note model, firmware, Android API, codec, playback state, approximate rate and whether preparation was required.

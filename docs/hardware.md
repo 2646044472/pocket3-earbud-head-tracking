@@ -48,6 +48,26 @@ Phone setup has no fixed countdown. A phone-side watchdog checks that the sessio
 - Once paired, select **Connect last Pocket 3 at the same time** and optionally **One-tap setup next time**. Starting setup never starts tracking or recording.
 - Face forward and tap **Recenter** to align the head and handle references and request physical recentering. With no positive acknowledgement, a successfully sent request and stable fresh reports may establish current framing. Check the preview as this does not prove mechanical zero.
 
+## Reading Enco X3 motion on HyperOS
+
+[Detailed guide with a Kotlin listener in Chinese](enco-x3-hyperos-zh.md)
+
+A working A2DP route proves where media plays. Three more checks establish a usable tracker on this Xiaomi 15 Pro.
+
+1. **Motion input.** [Plan.run](../prepare/phone/Plan.java) reuses the HID connection when available. If it is down, [Gateway](../prepare/phone/Gateway.java) temporarily releases the idle call profile on the bonded X3, runs a short HFP capability exchange over secure RFCOMM, and restores the profile. [Exchange](../prepare/phone/Exchange.java) recognizes the standard setup sequence and two vendor offers, OESF and VDSF. [Phone.linkInput](../prepare/phone/Phone.java) checks whether HID actually connected. The exchange alone cannot prove which offer triggered it.
+2. **Visibility.** [Pilot](../prepare/phone/Pilot.java) compares the system's registered tracker with the list in a fresh process. The helper requests temporary device-wide test access only for a single matched tracker hidden from enumeration. It runs under the authorized ADB shell on Xiaomi `haotian`, API 37. The app itself subscribes from its private [input service](../app/src/x3/java/dev/headbridge/pocket/X3InputService.kt). Try direct reading first on another phone.
+3. **Motion.** [X3Reader](../app/src/x3/java/dev/headbridge/pocket/X3Reader.kt) merges static and dynamic type 37 lists, checks for one matching Bluetooth source and requests 16,667 µs or 20,000 µs between reports. Preserve the event timestamp and copy the values. In [Android's head frame](https://developer.android.com/reference/android/hardware/SensorEvent#values), the first three values form one axis-angle vector in radians. Its length is the rotation angle. [X3Axes](../app/src/x3/java/dev/headbridge/pocket/X3Axes.kt) inverts the reference-to-head rotation, then uses a calibrated basis for relative yaw and pitch. The optional angular velocity only feeds diagnostics. Verify new movement on both sides of a fresh timestamp boundary.
+
+## Separating the handle from the lens
+
+[Full worked example, feedback layout and validation in Chinese](enco-x3-pocket3-zh.md)
+
+[BLE](../app/src/main/java/dev/headbridge/pocket/PocketLink.kt) handles discovery, pairing and network setup. [Gimbal](../app/src/main/java/dev/headbridge/pocket/Gimbal.kt) binds camera traffic to the camera Wi-Fi network. In the observed 49-byte `04/05` payload, little-endian signed 16-bit fields at byte offsets 4 and 20 give joint pan and down-positive display tilt in tenths of a degree. Four little-endian floats at offset 24 give the lens quaternion in w, x, y, z order. [PocketHeading](../app/src/main/java/dev/headbridge/pocket/PocketHeading.kt) checks the quaternion norm and rejects unreliable near-vertical headings. The 50-byte layout lacks a verified optical decode here.
+
+For an upright turn with aligned origins, a lens at +85° and a joint at −35° imply a handle at +120°. A head at +135° is looking 15° right relative to the chest. At 2.00× the settled target is +30° relative to the handle. Wrap angle differences across ±180°. During acceleration the implementation also aligns timestamps, corrects for chest lean and can temporarily favor the handle direction.
+
+In a 3.50-second physical joystick sweep, 36 reports showed a 21.3° peak-to-peak joint change, a 20.7° optical change and a 1.7° range in inferred handle heading. No external ground truth was measured. [PocketHeadingTest](../app/src/test/java/dev/headbridge/pocket/PocketHeadingTest.kt) covers the same separation with synthetic rotations and checks tilt against independent public samples.
+
 ## Tracking and recovery
 
 The default **Chest** profile subtracts estimated handle motion from earbud motion. Check that turning your head and chest together brings the relative angle near zero once settled. Look to the side separately and the target should hold that angle. The phone's orientation is ignored. Recenter manually if drift develops.

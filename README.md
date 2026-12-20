@@ -24,6 +24,13 @@ Vela maps **OPPO Enco X3** head motion to pan and tilt on a **DJI Osmo Pocket 3*
 
 Setup may interrupt headset calls briefly. When the OS hides head motion, temporary access can make it available to other apps on the phone. The phone session has no preset duration. End it when you finish.
 
+## How it works · 开发笔记
+
+| Guide | What you can reproduce |
+| --- | --- |
+| [在 HyperOS 上读取 OPPO Enco X3 头追数据](docs/enco-x3-hyperos-zh.md) · [English](docs/hardware.md#reading-enco-x3-motion-on-hyperos) | Check A2DP, HID and sensor visibility independently. Read Android head rotation with a Kotlin example. No camera required. |
+| [Enco X3、手机与胸挂 Pocket 3 联动](docs/enco-x3-pocket3-zh.md) · [English](docs/hardware.md#separating-the-handle-from-the-lens) | Follow a 120° turn from earbud samples and camera feedback to the pan target. Compare a real joystick sweep with synthetic tests. |
+
 ## What has been checked
 
 | Area | Evidence and limits |
