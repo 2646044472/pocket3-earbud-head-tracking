@@ -68,6 +68,7 @@ internal class Session(val app:Application){
     private var lastTurnHome:Long?=null
     private var edge:EdgeRecovery?=null
     private var edgePose:CameraPose?=null
+    private var joints=JointResponse()
     private var interruptedHome:HomeWindow?=null
     val homing get()=home!=null || edge!=null
     private var lastDevice:String?=null
@@ -231,8 +232,10 @@ internal class Session(val app:Application){
         earRetry.pending && !live->if(words.english)"Reconnecting X3. Gently turn your head."
             else "正在恢复 X3 头姿，戴好耳机轻轻转头"
         edge!=null && home==null->if(edge?.waitingForClear==true){
-            if(words.english)"Waiting for gimbal warning to clear" else "云台警告中 · 解除后自动回中"
-        }else if(words.english)"Checking gimbal before centering" else "已松开摇杆 · 准备自动回中"
+            if(words.english)"Waiting for gimbal warning to clear" else "等待云台警告解除 · 将自动核对角度"
+        }else if(joints.blocked){
+            if(words.english)"Checking joint motion" else "已松开摇杆 · 等待云台恢复活动"
+        }else if(words.english)"Checking gimbal position" else "正在核对角度 · 居中后自动续跟"
         home?.fromTurn==true->if(words.english)"Centering lens on chest" else "急转回正中 · 保留头姿零点"
         homing->if(words.english)"Recentering Pocket 3…" else "正在回正云台和头姿…"
         alignAfterLoss->if(words.english)"Calibration kept. Face forward and recenter after reconnect."
@@ -367,11 +370,12 @@ internal class Session(val app:Application){
     }
     private fun startEdge(g:Gimbal,p:CameraPose,now:Long,reason:String):Boolean{
         val attempt=home
-        val interrupted=reason=="warning" && attempt?.fromTurn==true && attempt.retries<3
+        val interrupted=reason=="warning" && attempt?.fromTurn==true && g.centerAck>=0
         if(!usesMount || (homing && !interrupted) || reconnecting || !canContinue() || !chest.aligned ||
             !stream.verified || !stream.fresh(now) || !stream.calibrated || !stream.centered)return false
         val window=EdgeRecovery.begin(now,edgePose,p,reason)?:return false
         g.stop()
+        joints.fault(reason,p)
         interruptedHome=attempt
         home=null
         edge=window
@@ -382,20 +386,43 @@ internal class Session(val app:Application){
     private fun pollEdge(window:EdgeRecovery,p:CameraPose?,now:Long){
         val g=camera
         val prior=interruptedHome
-        val valid=g!=null && (prior==null || now-prior.firstPress<10000*MS) && canContinue() && stream.verified && stream.fresh(now) &&
+        val valid=g!=null && (prior==null || prior.observing(now)) && canContinue() && stream.verified && stream.fresh(now) &&
             stream.calibrated && stream.centered && !setup.needsCheck && !setupBusy &&
             (g.feedbackIssue==null || g.feedbackIssue==words.warning)
-        when(window.poll(now,p,g?.healthy(now)==true,valid,lastTurnHome)){
+        when(window.poll(now,p,g?.healthy(now)==true,valid,lastTurnHome,g?.lastWarningPose,
+                joints.blocked,allowHome=prior==null || (prior.retries<3 && now-prior.firstPress<10000*MS))){
             EdgeRecovery.Decision.WAIT->return
             EdgeRecovery.Decision.STOP->{
-                stop(if(p?.jam==true)words.blocked else words.feedbackExpired);return
+                stop(if(p?.jam==true || joints.blocked)words.blocked else words.feedbackExpired);return
+            }
+            EdgeRecovery.Decision.RESUME->{
+                // A short warning can clear with the lens already at center.
+                // Resume from the measured angle, without a second home or a
+                // new headset/handle zero. Only a real interrupted turn settles.
+                val old=origin
+                if(g==null || p==null || old==null || !chest.resume(stream.reference,p,now)){
+                    stop(words.mountLost);return
+                }
+                val afterTurn=prior!=null || window.reason in setOf("edge","range","sweep")
+                val base=if(afterTurn)p.forward().copy(pitch=old.pitch)
+                    else p.copy(yaw=p.yaw-wrap(p.yaw-old.yaw),pitch=old.pitch)
+                if(!g.arm(now,true,p.feedbackEpoch) ||
+                    !follower.arm(p,now,false,response,base,resume=!afterTurn,afterTurn=afterTurn)){
+                    stop(words.feedbackExpired);return
+                }
+                origin=base
+                if(afterTurn)chest.verifiedHome(p.time)
+                edge=null;interruptedHome=null;edgePose=p;lastControl=now
+                stats?.resumedAtCenter()
+                android.util.Log.i("VelaSetup","Edge return: already centered "+window.reason)
             }
             EdgeRecovery.Decision.HOME->{
                 // Never carry an old stick lease across a firmware warning.
                 // The fresh cluster has already proven physical continuity.
                 if(g==null || p==null || !chest.resume(stream.reference,p,now) ||
-                    !g.recenter(now)){stop(words.feedbackExpired);return}
+                    !g.recenter(now,epoch=p.feedbackEpoch)){stop(words.feedbackExpired);return}
                 edgePose=p
+                rememberPair(p,now)
                 home=HomeWindow(now,p.feedbackEpoch,prior?.firstPress?:now,
                     if(prior==null)0 else prior.retries+1,edgeReturn=true,level=window.needsLevel || prior?.level==true)
                 interruptedHome=null
@@ -432,6 +459,7 @@ internal class Session(val app:Application){
         }
         val motionPose=camera?.pose
         val readAt=System.nanoTime()
+        if(active && usesMount)joints.observe(motionPose,readAt)
         val pendingEdge=edge
         if(pendingEdge!=null && home==null){
             pollEdge(pendingEdge,motionPose,readAt)
@@ -442,10 +470,11 @@ internal class Session(val app:Application){
             val warning=EdgeRecovery.warning(edgePose,motionPose,g?.lastWarningPose)
             if(g!=null && warning!=null && startEdge(g,warning,readAt,"warning"))return
         }
-        if(active && usesMount && !homing && checkpoint!=null && (
-            readAt-lastControl>=LEASE || motionPose==null || readAt-motionPose.time>=CAMERA_TTL ||
-            motionPose.feedbackEpoch!=checkpoint?.pose?.feedbackEpoch || camera?.healthy(readAt)!=true)){
-            pauseForCamera(camera,readAt)
+        if(active && usesMount && checkpoint!=null && (!homing || home?.fromTurn==true)){
+            val lostPose=motionPose==null || readAt-motionPose.time>=CAMERA_TTL ||
+                motionPose.feedbackEpoch!=checkpoint?.pose?.feedbackEpoch
+            if(lostPose || (!homing && (readAt-lastControl>=LEASE || camera?.healthy(readAt)!=true)))
+                pauseForCamera(camera,readAt)
         }
         recovery?.let{resumeWhenVerified(it);return}
         matchChest(motionPose,maxOf(now,System.nanoTime()))
@@ -481,14 +510,20 @@ internal class Session(val app:Application){
             if(g==null || (active && (!stream.fresh(checkedAt) || !stream.calibrated))){
                 stop(words.feedbackLost);return
             }
-            if(attempt.fromTurn && p!=null && p.valid(checkedAt))edgePose=p
-            when(val outcome=attempt.poll(checkedAt,g.centerAck,p,g.healthy(checkedAt),g.homeSent)){
+            if(attempt.fromTurn && p!=null && p.valid(checkedAt) && mountReady){
+                edgePose=p
+                if(p.inRecoveryRange())rememberPair(p,checkedAt)
+            }
+            val sent=g.homeSent
+            when(val outcome=attempt.poll(checkedAt,g.centerAck,p,g.healthy(checkedAt),sent)){
                 HomeWindow.State.WAIT->{
                     val retry=attempt.retry(checkedAt)
-                    if(retry!=null && active && mountReady && stream.fresh(checkedAt) && g.recenter(checkedAt)){
+                    if(retry!=null && active && p!=null && mountReady && stream.fresh(checkedAt) &&
+                        g.recenter(checkedAt,onlyIfUnsent=sent==0L,epoch=p.feedbackEpoch)){
                         home=retry
                         lastTurnHome=checkedAt
-                        android.util.Log.i("VelaSetup","Turn return: retry after measured progress")
+                        android.util.Log.i("VelaSetup",if(sent==0L)"Turn return: requeued unsent request"
+                            else "Turn return: retry after measured progress")
                     }
                     return
                 }
@@ -522,7 +557,7 @@ internal class Session(val app:Application){
                             usesMount && !rebase->p?.forward()
                             else->p
                         }
-                        if(p==null || base==null || !g.arm(checkedAt,usesMount) ||
+                        if(p==null || base==null || !g.arm(checkedAt,usesMount,p.feedbackEpoch) ||
                             !follower.arm(p,checkedAt,false,response,base,afterTurn=attempt.fromTurn)){
                             stop(words.feedbackExpired);return
                         }
@@ -531,6 +566,7 @@ internal class Session(val app:Application){
                         lastControl=checkedAt
                         if(attempt.fromTurn){
                             chest.verifiedHome(p.time)
+                            stats?.resumedAfterHome()
                             android.util.Log.i("VelaSetup","Turn return: verified")
                         }
                     }
@@ -572,12 +608,7 @@ internal class Session(val app:Application){
                 startEdge(g,p,sentAt,"edge"))return
             val output=follower.tick(angle,stamp,p,sentAt,gain,usesMount && !mountReady,chest.returningForward,chestPan)
             if(!follower.active && g!=null && p!=null && mountReady){
-                val axis=when(follower.state){
-                    words.outsideLimits->"range"
-                    words.panUnexpected->"pan"
-                    words.tiltUnexpected->"tilt"
-                    else->null
-                }
+                val axis=EdgeRecovery.failure(follower.state)
                 if(axis!=null && startEdge(g,p,sentAt,axis))return
             }
             val basePose=origin
@@ -586,11 +617,12 @@ internal class Session(val app:Application){
             if(!active)stop(g?.feedbackIssue?:follower.state)
             else if(!stream.calibrated || g==null || p==null)stop(words.feedbackExpired)
             else if(follower.requestChestHome && mountReady && stream.fresh(sentAt) &&
-                lastTurnHome?.let{sentAt-it>=2000*MS}!=false && g.recenter(sentAt)){
+                lastTurnHome?.let{sentAt-it>=2000*MS}!=false && g.recenter(sentAt,epoch=p.feedbackEpoch)){
                 // Release the stick lease and use Pocket's own home command.
                 // Unlike the manual button, never call centerHead() here.
                 lastTurnHome=sentAt
                 checkpoint=null
+                if(p.inRecoveryRange())rememberPair(p,sentAt)
                 edgePose=p
                 home=HomeWindow(sentAt,p.feedbackEpoch,level=abs(p.pitch)>40)
                 android.util.Log.i("VelaSetup","Turn return: requested "+follower.returnReason)
@@ -598,19 +630,18 @@ internal class Session(val app:Application){
             }
             else if(!g.move(output,sentAt,stamp,p.time)){
                 // The network thread may see expiry a fraction of a tick first.
+                // A warning may have arrived on the receiver thread between
+                // the pose snapshot and publication of this tick's stick.
+                val warning=EdgeRecovery.warning(edgePose,g.pose,g.lastWarningPose)
                 val t=System.nanoTime()
+                if(warning!=null && startEdge(g,warning,t,"warning"))return
                 if((t-lastControl>=LEASE || t-p.time>=CAMERA_TTL || !g.healthy(t)) && pauseForCamera(g,t))return
                 stop(words.feedbackExpired)
             }else{
                 lastControl=sentAt
                 if(usesMount && mountReady)edgePose=p
-                if(usesMount && mountReady && !follower.waitingForSample &&
-                    sentAt-p.time in 0..110*MS && p.time!=checkpoint?.pose?.time){
-                    val ref=stream.reference
-                    val raw=stream.anglesAt(p.time)?:stream.angles(sentAt)
-                    val frame=stream.last
-                    if(ref!=null && raw!=null && frame!=null)checkpoint=Anchor(p,ref,raw,frame.generation)
-                }
+                if(usesMount && mountReady && p.inChestRange() && !follower.waitingForSample)
+                    rememberPair(p,sentAt)
             }
         }else if(angle!=null){
             val step=if(previewAt==0L).035 else (now-previewAt)*1e-9
@@ -618,27 +649,45 @@ internal class Session(val app:Application){
             previewAt=now
         }else if(previewAt!=0L)resetPreview()
     }
+    private fun rememberPair(p:CameraPose,now:Long){
+        if(now-p.time !in 0..110*MS || p.time==checkpoint?.pose?.time)return
+        val ref=stream.reference?:return
+        val raw=stream.anglesAt(p.time)?:stream.angles(now)?:return
+        val frame=stream.last?:return
+        checkpoint=Anchor(p,ref,raw,frame.generation)
+    }
     private fun pauseForCamera(g:Gimbal?,now:Long):Boolean{
         val a=checkpoint?:return false
         val gap=now-lastControl
-        if(gap !in 0 until LEASE){
+        // Automatic home already released the lease. A reconnect can only
+        // observe and verify center, never replay the home command.
+        val returning=home?.fromTurn==true
+        if(!returning && gap !in 0 until LEASE){
             val pose=g?.pose?:return false
             val h=stream.last?:return false
             if(!canVerifyLateTick(gap,now-h.time,now-pose.time,g.healthy(now)) ||
                 pose.time<=a.pose.time || pose.feedbackEpoch!=a.pose.feedbackEpoch)return false
         }
-        if(!active || !usesMount || homing || !chest.aligned || chest.waiting ||
+        if(!active || !usesMount || (homing && !returning) || !chest.aligned || chest.waiting ||
             !stream.fresh(now) || !stream.verified || stream.reference!==a.ref ||
-            now-a.pose.time !in 0..620*MS ||
-            !a.pose.inChestRange() || g==null || g.feedbackIssue!=null ||
+            now-a.pose.time !in 0..620*MS || g==null || g.feedbackIssue!=null ||
             g.faultAt>=a.pose.time || !canContinue())return false
+        if(returning){
+            if(g.centerAck<0 || home?.observing(now)!=true || !a.pose.inRecoveryRange())return false
+            home=null;edge=null;interruptedHome=null
+            lastControl=a.pose.time
+        }else if(!a.pose.inChestRange())return false
         g.stop()
         follower.stop(linkNotice)
-        recovery=FollowRecovery(now,cameraEpoch,a.generation,a.ref,a.pose,a.head)
+        recovery=FollowRecovery(now,cameraEpoch,a.generation,a.ref,a.pose,a.head,returning)
         if(background && refreshNotice?.invoke()!=true){stop(words.stopNotificationMissing);return true}
         reconnectCount++
         checkpoint=null;resetPreview()
-        android.util.Log.i("VelaSetup",if(gap>=LEASE)"Control tick delayed: neutral" else "Camera interrupted: neutral")
+        android.util.Log.i("VelaSetup",when{
+            returning->"Camera interrupted during home: neutral"
+            gap>=LEASE->"Control tick delayed: neutral"
+            else->"Camera interrupted: neutral"
+        })
         wake()
         return true
     }
@@ -664,14 +713,17 @@ internal class Session(val app:Application){
         }
         // Transfer the old composition to the current continuous turn
         // index. No native recenter is sent and no head reference changes.
-        val base=p.copy(yaw=p.yaw-wrap(p.yaw-old.yaw),pitch=old.pitch)
+        val base=if(window.returningHome)p.forward().copy(pitch=old.pitch)
+            else p.copy(yaw=p.yaw-wrap(p.yaw-old.yaw),pitch=old.pitch)
         if(background && refreshNotice?.invoke()!=true){stop(words.stopNotificationMissing);return}
         val at=System.nanoTime()
-        if(!stream.fresh(at) || !p.valid(at) || at-current !in 0 until LEASE || !link.arm(at,true) ||
-            !follower.arm(p,at,false,response,base,resume=true)){
+        if(!stream.fresh(at) || !p.valid(at) || at-current !in 0 until LEASE || !link.arm(at,true,p.feedbackEpoch) ||
+            !follower.arm(p,at,false,response,base,resume=!window.returningHome,afterTurn=window.returningHome)){
             stop(words.feedbackExpired);return
         }
         recovery=null;origin=base;lastControl=at;edgePose=p
+        if(window.returningHome){chest.verifiedHome(p.time);stats?.resumedAfterHome()}
+        rememberPair(p,at)
         if(background && refreshNotice?.invoke()!=true){stop(words.stopNotificationMissing);return}
         recoveredCamera++
         alert="";resetPreview()
@@ -948,11 +1000,12 @@ internal class Session(val app:Application){
         if(!canStart || !app.getSystemService(PowerManager::class.java).isInteractive ||
             (background && !serviceReady) || link==null || p==null || !p.valid(t) ||
             !stream.fresh(t) || current==null ||
-            base==null || !link.arm(t,usesMount) || !follower.arm(p,t,false,response,base)){
+            base==null || !link.arm(t,usesMount,p.feedbackEpoch) || !follower.arm(p,t,false,response,base)){
             stop(words.conditionsChanged);return
         }
         resetPreview()
         origin=base
+        joints=JointResponse()
         edgePose=p;lastTurnHome=null
         checkpoint=null;reconnectCount=0;recoveredCamera=0;lastControl=t
         angleHistory.clear()

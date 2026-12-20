@@ -138,8 +138,9 @@ internal class Gimbal(
     private var homeAt=0L
     @Volatile var homeSent=0L
         private set
-    fun recenter(now:Long):Boolean=synchronized(lock){
-        if(!healthy(now) || homeAt!=0L)return@synchronized false
+    fun recenter(now:Long,onlyIfUnsent:Boolean=false,epoch:Long?=null):Boolean=synchronized(lock){
+        if(!healthy(now) || homeAt!=0L || (epoch!=null && pose?.feedbackEpoch!=epoch) ||
+            (onlyIfUnsent && (homeSent!=0L || centerAck!=0L)))return@synchronized false
         lease.release()
         homeAt=now
         centerAck=0L
@@ -178,8 +179,8 @@ internal class Gimbal(
         return ready && qualified && !cancelled.get() && at-lastBeat in 0..2500*MS && sample.valid(at)
     }
 
-    fun arm(now: Long,chest:Boolean=false) = synchronized(lock) {
-        if (!healthy(now)) return@synchronized false
+    fun arm(now: Long,chest:Boolean=false,epoch:Long?=null) = synchronized(lock) {
+        if (!healthy(now) || (epoch!=null && pose?.feedbackEpoch!=epoch)) return@synchronized false
         neutralCount=0
         protectChest=chest
         everArmed.set(true)
@@ -288,7 +289,10 @@ internal class Gimbal(
                         if(p?.jam==true)lastWarningPose=p
                         pose=p
                         // A later valid packet, even in this burst, may not revive a lease.
-                        if(!qualified)lease.release()
+                        if(!qualified){
+                            lease.release()
+                            homeAt=0L
+                        }
                     }
                 }
             }

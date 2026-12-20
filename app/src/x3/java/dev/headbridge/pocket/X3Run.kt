@@ -101,6 +101,33 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
     private var retryAt:Long?=null
     private var closer=0
     private var lastProgress:Long?=null
+    private var unsentFrames=0
+    private var lastGood=pressed
+    private var turning=0
+    private var lastTurnStep=.0
+    private var observeThrough:Long?=null
+    // Never extend the command budget. If the wearer and the optical axis
+    // are still turning together, allow passive settling after ten seconds.
+    fun observing(now:Long)=now-firstPress in 0 until 10000*MS ||
+        observeThrough?.let{now<it}==true
+    private fun observeTurn(p:CameraPose,prev:CameraPose,lensStep:Double,fresh:Boolean){
+        val body=wrap(p.handleYaw!!-prev.handleYaw!!)
+        val dt=p.time-prev.time
+        val following=fresh && body*lensStep>0 && kotlin.math.abs(body) in dt*4.5e-8..(4+dt*5.4e-7) &&
+            kotlin.math.abs(lensStep) in dt*2e-8..(3+dt*3.2e-7)
+        turning=when{
+            !following->0
+            body*lastTurnStep<=0->1
+            else->turning+1
+        }
+        lastTurnStep=body
+        if(turning>=3)observeThrough=p.time+2000*MS
+    }
+    private fun clearReports(){
+        anchor=null;count=0;precise=null;preciseCount=0
+        lastJoint=null;lastPanStep=.0;lastTiltStep=.0
+        priorTurnPose=null;closer=0;lastProgress=null;unsentFrames=0;turning=0
+    }
     fun retry(now:Long):HomeWindow?{
         if(retryAt!=now)return null
         retryAt=null
@@ -111,9 +138,14 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
         val dt=now-pressed
         if(ack<0 || dt<0 || pose?.jam==true)return State.FAILED
         if(fromTurn){
-            if(now-firstPress>=10000*MS || !healthy || pose==null || !pose.valid(now) ||
-                pose.feedbackEpoch!=turnEpoch || pose.handleYaw?.isFinite()!=true ||
-                pose.handleUp?.isFinite()!=true)return State.FAILED
+            if(!observing(now) || (pose!=null && (pose.feedbackEpoch!=turnEpoch ||
+                pose.time>now || !pose.pitch.isFinite() || !pose.yaw.isFinite())))return State.FAILED
+            if(!healthy || pose==null || !pose.valid(now) || pose.handleYaw?.isFinite()!=true ||
+                pose.handleUp?.isFinite()!=true){
+                clearReports()
+                return if(now-lastGood in 0 until CAMERA_TTL)State.WAIT else State.FAILED
+            }
+            if(pose.time>lastGood)lastGood=pose.time
             // Wait with the stick released. Retry only after fresh physical
             // progress on BOTH the joint and optics, not on a frozen offset.
             val prev=priorTurnPose
@@ -125,9 +157,16 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
                     val lensMove=wrap(pose.lens!!.right-prev.lens!!.right)
                     val pitchIn=wrap(prev.pitch-pose.pitch)
                     val lensUp=wrap(pose.lens.up-prev.lens.up)
-                    val progress=pose.time-prev.time in 42*MS..158*MS &&
-                        now-pose.time<=120*MS && sent>0 && sent-pressed in 0..250*MS &&
+                    val fresh=pose.time-prev.time in 42*MS..158*MS && now-pose.time<=120*MS
+                    // The network thread drops a queued request after 250 ms.
+                    // Requeue once only when it never left the phone. A lost
+                    // ACK on a transmitted command is a different case.
+                    unsentFrames=if(fresh && sent==0L && ack==0L && pose.time>pressed)unsentFrames+1 else 0
+                    if(unsentFrames>=3 && retries==0 && dt>=600*MS && now-firstPress<=8500*MS)
+                        retryAt=now
+                    val progress=fresh && sent>0 && sent-pressed in 0..250*MS &&
                         pose.time>sent && (pose.inChestRange() || edgeReturn)
+                    observeTurn(pose,prev,lensMove,fresh && sent>0 && sent-pressed in 0..250*MS && pose.time>sent)
                     val panProgress=kotlin.math.abs(offset)>10 && inward*offset>0 && lensMove*offset<0 &&
                         kotlin.math.abs(inward) in .5..12.0 && kotlin.math.abs(lensMove) in .5..16.0
                     val tiltProgress=kotlin.math.abs(pose.pitch)>10 && pitchIn*pose.pitch>0 &&
@@ -187,7 +226,7 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
         // A lost ACK needs the longer five-report proof below. Allow a
         // narrow cluster around true center even while walking.
         val movingCenter=fromTurn && prev!=null && (accepted ||
-            (edgeReturn && sent>=pressed && sent>0 && kotlin.math.abs(wrap(pose.yaw))<=4 &&
+            (sent>=pressed && sent>0 && kotlin.math.abs(wrap(pose.yaw))<=4 &&
                 kotlin.math.abs(wrap(prev.yaw))<=4 && kotlin.math.abs(pose.pitch)<=5 &&
                 kotlin.math.abs(prev.pitch)<=5)) &&
             kotlin.math.abs(prev.pitch)<=10 && kotlin.math.abs(pose.pitch)<=10 &&

@@ -113,7 +113,10 @@ class EdgeRecoveryTest {
                 3->null
                 else->p.copy(time=200*MS)
             }
-            assertEquals(EdgeRecovery.Decision.STOP,w.poll((if(i==4)600 else 200)*MS,bad,true,i!=5,null))
+            if(i==1 || i==3){
+                assertEquals(EdgeRecovery.Decision.WAIT,w.poll(200*MS,bad,false,true,null))
+                assertEquals(EdgeRecovery.Decision.STOP,w.poll(450*MS,bad,false,true,null))
+            }else assertEquals(EdgeRecovery.Decision.STOP,w.poll((if(i==4)600 else 200)*MS,bad,true,i!=5,null))
         }
     }
 

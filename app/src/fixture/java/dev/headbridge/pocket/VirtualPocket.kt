@@ -19,6 +19,7 @@ internal class VirtualPocket(private val moving:Boolean=false,private val chest:
         val sendTelemetry=AtomicBoolean(true)
         val repeatTelemetry=AtomicBoolean(false)
         @Volatile var modeBits=0x84
+        @Volatile var warning=false
         @Volatile var feedbackSize=if(chest)49 else 50
         private val stop=AtomicBoolean(false)
         val received=LinkedBlockingQueue<Pair<Long,ByteArray>>()
@@ -105,6 +106,7 @@ internal class VirtualPocket(private val moving:Boolean=false,private val chest:
                             telemetry[0]=7
                             telemetry[4]=yaw.toByte();telemetry[5]=(yaw shr 8).toByte()
                             telemetry[6]=modeBits.toByte()
+                            if(warning)telemetry[10]=64
                             telemetry[20]=pitch.toByte();telemetry[21]=(pitch shr 8).toByte()
                             if(chest){
                                 // Handle heading can reset independently of the joint.

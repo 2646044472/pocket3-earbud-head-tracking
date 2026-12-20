@@ -28,6 +28,10 @@ internal const val CHEST_YAW_PLAUSIBLE=100.0
 internal const val CHEST_MAX_PAN=108.0
 internal const val CHEST_MAX_TILT=64.0
 
+// Passive observation only, never a commanded travel envelope.
+internal fun CameraPose.inRecoveryRange()=wrap(yaw) in -155.0..64.0 && abs(pitch)<=80
+internal fun CameraPose.nearForward()=abs(wrap(yaw))<=4 && abs(pitch)<=5
+
 /** Preserve the unwrapped mechanical turn index. */
 internal fun CameraPose.forward()=copy(yaw=yaw-wrap(yaw),pitch=.0)
 internal fun CameraPose.inChestRange()=abs(wrap(yaw))<=Response.CHEST.panLimit+6 &&

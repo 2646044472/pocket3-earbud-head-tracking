@@ -99,6 +99,14 @@ class RandomMotionTest {
                     when(checking.poll(now,p,true,true,lastHome*MS)){
                         EdgeRecovery.Decision.WAIT->continue
                         EdgeRecovery.Decision.STOP->error("lost telemetry seed=$seed")
+                        EdgeRecovery.Decision.RESUME->{
+                            assertTrue(mount.resume(ref,p,now))
+                            assertTrue(f.arm(p,now,false,Response.CHEST,p.forward(),afterTurn=true))
+                            mount.verifiedHome(p.time)
+                            prior=p
+                            pending=null
+                            continue
+                        }
                         EdgeRecovery.Decision.HOME->{
                             assertTrue(mount.resume(ref,p,now))
                             edgeReturns++

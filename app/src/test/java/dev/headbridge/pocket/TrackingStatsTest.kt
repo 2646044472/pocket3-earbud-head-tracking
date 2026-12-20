@@ -22,6 +22,14 @@ class TrackingStatsTest {
         m.end(t+6000*MS,"repeat")
         assertEquals(summary,m.summary(t+10000*MS))
     }
+    @Test fun distinguishNeutralResumeFromNativeHomeAndFreezeCountsAtEnd(){
+        val m=TrackingStats(2000*MS,Response.CHEST,2.0)
+        m.resumedAtCenter()
+        repeat(2){m.resumedAfterHome()}
+        m.end(5000*MS,words.stoppedAtPosition)
+        m.resumedAtCenter()
+        assertTrue(m.summary(6000*MS).contains("已居中直接续跟 1 次  ·  自动回中后续跟 2 次"))
+    }
     @Test fun changingTargetIsExcluded(){
         val m=TrackingStats(2000*MS,Response.DIRECT,.85)
         for(i in 1..200){

@@ -2,9 +2,9 @@
 
 [中文指南](docs/zh.md) · [Hardware guide](docs/hardware.md) · [Build](#build-without-hardware) · [Virtual camera](docs/testing.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
 
-Vela maps **OPPO Enco X3** head motion to pan and tilt on a **DJI Osmo Pocket 3**. Mount the camera on your chest and put the phone in your pocket. Turn your head 20° to the right and the lens aims about 20° right. Turn your head and chest together and the lens aims forward again once the gimbal settles.
+Vela maps **OPPO Enco X3** head motion to pan and tilt on a **DJI Osmo Pocket 3**. Mount the camera on your chest and put the phone in your pocket. At 1.00×, turn your head 20° to the right and the lens aims about 20° right. Turn your head and chest together and the lens aims forward again once the gimbal settles.
 
-**0.7.26 is experimental.** The app uses Pocket 3 feedback to estimate handle rotation. The phone can change orientation. Its front camera is used only for calibration, and eye movements alone do not steer the lens.
+**0.7.27 is experimental.** Chest mode now checks for recovery after a brief joint warning and can resume without sending another recenter when the lens is already facing forward. [Simulation results and limitations in Chinese](docs/validation-0.7.27-zh.md). The app uses Pocket 3 feedback to estimate handle rotation. The phone can change orientation. Its front camera is used only for calibration, and eye movements alone do not steer the lens.
 
 <p align="center">
   <img src="docs/images/home.png" width="29%" alt="Vela home with the earbud and camera setup controls">

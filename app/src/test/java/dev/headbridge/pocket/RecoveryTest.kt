@@ -36,13 +36,52 @@ class RecoveryTest {
         for(t in 590..830 step 80)assertEquals(if(t==830)resume else wait,r.tick(t,pose(t,epoch=7),socket=other))
     }
     @Test fun rejectChangedMountOrLargeGlanceWithoutReplacingZero(){
-        for(p in listOf(pose(60,74.0),pose(60,up=48.0),pose(60,joint=-20.0),pose(60).copy(lens=null))){
+        for(p in listOf(pose(60,74.0),pose(60,up=48.0),pose(60,joint=-170.0),pose(60).copy(lens=null))){
             val r=window()
             assertEquals(align,r.tick(60,p))
             assertEquals(align,r.tick(90))
         }
         assertEquals(align,window().tick(60,raw=Angles(42.0,3.0)))
         assertEquals(align,window().tick(60,raw=Angles(20.0,20.0)))
+    }
+    @Test fun offAxisReconnectCanSettleButMustRebuildAllFourProofs(){
+        for(joint in listOf(-20.0,57.0,-115.0)){
+            val r=window()
+            for(t in 50..250 step 100)assertEquals(wait,r.tick(t))
+            assertEquals(wait,r.tick(350,pose(350,joint=joint)))
+            for(t in 450..750 step 100)assertEquals(if(t==750)resume else wait,r.tick(t))
+            val changed=window()
+            assertEquals(align,changed.tick(50,pose(50,handle=54.0,joint=joint)))
+            val stuck=window()
+            for(t in 100..7900 step 100)assertEquals(wait,stuck.tick(t,pose(t,joint=joint)))
+            assertEquals(align,stuck.tick(8000,pose(8000,joint=joint)))
+        }
+    }
+    @Test fun interruptionDuringHomeWaitsForCenteredFeedbackAndBothOriginalReferences(){
+        for(start in listOf(-120.0,57.0,9.0))for(held in listOf(false,true)){
+            fun attempt()=FollowRecovery(at(0),42,9,zero,pose(-400,joint=start),Angles(20.0,3.0),true)
+            val r=attempt()
+            for(t in 100..500 step 100)assertEquals(wait,r.tick(t,pose(t,joint=13.0)))
+            for(i in 0..3){
+                val t=600+i*100
+                assertEquals(wait,r.tick(t,pose(t,joint=3.0-i*2)))
+            }
+            for(i in 0..3){
+                val t=1000+i*100
+                val p=pose(t,handle=-178.0,joint=.1)
+                if(held){
+                    assertEquals(align,r.tick(t,p,raw=Angles(43.0,3.0)))
+                    break
+                }
+                assertEquals(if(i==3)resume else wait,r.tick(t,p,raw=Angles(23.0,3.0)))
+            }
+            val p=pose(100,joint=.0)
+            assertEquals(stop,attempt().tick(100,p,n=10))
+            assertEquals(stop,attempt().tick(100,p,ref=zero.copy()))
+            assertEquals(stop,attempt().tick(100,p,owner=43))
+            assertEquals(stop,attempt().tick(100,p.copy(jam=true)))
+            assertEquals(stop,attempt().tick(100,p,fault=true))
+        }
     }
     @Test fun neverResumeOnLostContinuityOrFeedbackFault(){
         for(result in listOf(window().tick(30,owner=2),window().tick(30,n=11),

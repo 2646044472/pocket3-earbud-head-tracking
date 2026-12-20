@@ -129,6 +129,61 @@ class LinkTest {
         }
     }
 
+    @Test(timeout=20_000) fun warningReleasesDriveAndCenteredFeedbackResumesWithoutAnotherHome(){
+        VirtualPocket(chest=true).use{sim->
+            val link=sim.link
+            fun until(ms:Long,ready:()->Boolean){
+                val end=System.nanoTime()+ms*MS
+                while(System.nanoTime()<end && !ready())Thread.sleep(10)
+                assertTrue(sim.message.toString(),ready())
+            }
+            link.start()
+            until(9000){link.healthy(System.nanoTime())}
+            val prior=link.pose!!
+            assertTrue(link.arm(System.nanoTime(),true,prior.feedbackEpoch))
+            val t=System.nanoTime()
+            assertTrue(link.move(Stick(1024,1120),t,t,prior.time))
+            until(300){sim.received.any{it.second.contentEquals(Stick(1024,1120).payload())}}
+            sim.warning=true
+            until(600){link.pose?.jam==true}
+            val flash=link.pose!!
+            val window=EdgeRecovery.begin(System.nanoTime(),prior,flash,"warning")!!
+            link.stop()
+            val off=System.nanoTime()
+            assertFalse(link.arm(off,true))
+            assertFalse(link.recenter(off))
+            Thread.sleep(170)
+            val neutral=sim.received.filter{it.first>off}
+            assertTrue(neutral.isNotEmpty())
+            assertTrue(neutral.all{it.second.contentEquals(Stick.ZERO.payload())})
+            assertEquals(EdgeRecovery.Decision.WAIT,window.poll(System.nanoTime(),link.pose,false,true,null))
+            sim.warning=false
+            val deadline=System.nanoTime()+1800*MS
+            var decision=EdgeRecovery.Decision.WAIT
+            while(decision==EdgeRecovery.Decision.WAIT && System.nanoTime()<deadline){
+                Thread.sleep(15)
+                val p=link.pose
+                val now=System.nanoTime()
+                decision=window.poll(now,p,link.healthy(now),true,null,link.lastWarningPose)
+            }
+            assertEquals(EdgeRecovery.Decision.RESUME,decision)
+            assertFalse(sim.registration.contains(0x44c))
+            assertFalse(link.arm(System.nanoTime(),true,prior.feedbackEpoch))
+            val stamp=System.nanoTime()
+            assertFalse(link.move(Stick(1024,1120),stamp,stamp,link.pose!!.time))
+            assertTrue(link.arm(System.nanoTime(),true,link.pose!!.feedbackEpoch))
+            sim.centerReply=null
+            assertTrue(link.recenter(System.nanoTime()))
+            until(500){link.homeSent>0 && sim.registration.contains(0x44c)}
+            assertFalse(link.recenter(System.nanoTime(),onlyIfUnsent=true))
+            Thread.sleep(150)
+            assertEquals(1,sim.registration.count{it==0x44c})
+            assertTrue(sim.received.filter{it.first>off}.all{it.second.contentEquals(Stick.ZERO.payload())})
+            assertTrue(link.healthy(System.nanoTime()))
+            assertTrue(sim.registration.all{it in setOf(0x81,0x88,0x3da,0x450,0x401,0x44c)})
+        }
+    }
+
     @Test(timeout=25_000) fun registrationAndTimeoutOnLoopback(){
         val sim=VirtualPocket()
         val link=sim.link

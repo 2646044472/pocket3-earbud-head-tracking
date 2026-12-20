@@ -395,7 +395,7 @@ internal class AppText(val english: Boolean) {
     val panUnexpected = text("水平未按预期转动，已停。请检查遮挡和握持方向", "Pan did not respond as expected. Check clearance and grip.")
     val tiltUnexpected = text("俯仰未按预期转动，已停。请检查上下活动空间", "Tilt did not respond as expected. Check vertical clearance.")
     val outsideLimits = text("云台超出跟随范围", "Gimbal outside tracking range.")
-    val blocked = text("云台遇阻，已停止", "Gimbal blocked. Tracking stopped.")
+    val blocked = text("云台报警或动作未恢复，跟随已停止，请检查遮挡", "Gimbal warning or no response. Tracking stopped. Check clearance.")
     val angleJump = text("云台角度跳变，已停止", "Gimbal angle jumped. Tracking stopped.")
     val movementStop = text("云台动作异常", "Unexpected gimbal movement")
     val controlStalled = text("刷新中断，已停止", "Control updates stalled. Tracking stopped.")

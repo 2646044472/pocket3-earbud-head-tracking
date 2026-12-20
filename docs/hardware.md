@@ -1,6 +1,10 @@
-# Hardware guide · Vela 0.7.26
+# Hardware guide · Vela 0.7.27
 
-The handle is the chest reference. A sustained slower sweep with measured optical lag can also request native return. Automatic return has a ten-second deadline with the stick released. At most two retries, at least three seconds apart, require measured inward motion. After a verified home, wait at least 600 ms for the handle to settle. A small, stable lateral glance may be interpreted as forward. Re-entry still requires measured center. Horizontal target travel tapers between 70 and 124 degrees of relative yaw.
+During chest tracking, brief pan or tilt faults and camera warnings release stick control while keeping the session alive. Vela waits for the warning to clear. If fresh reports already show a centered lens, it can resume without another native recenter. Otherwise it can ask Pocket 3 to recenter. The app sends no power-off command.
+
+Automatic return normally has a ten-second observation window. Sustained rotation of both the handle and optical axis can extend passive observation. No retries are added during that extension. After a transmitted request, retries require measured inward motion. A request that expired on the phone before transmission can be queued again once. A reconnect during automatic return needs four fresh centered reports and the original head and mount references. Persistent faults or an unverifiable reference still end tracking.
+
+After a verified return, steady feedback can start the transition to head control in about 300 ms. The pitch reference stays intact. A sustained side glance and heading drift can be difficult to distinguish. Horizontal target travel tapers between 70 and 124 degrees of relative yaw.
 
 Two consistent reports of outward joint travel against handle rotation allow a 100 ms projection. Near an end of travel, Vela can request native return earlier. It checks measured center before blending gaze back in. An X3 calibration with positive Z yaw uses a gravity-aligned yaw axis to reduce pitch coupling during turns.
 

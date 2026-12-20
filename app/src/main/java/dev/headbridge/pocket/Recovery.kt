@@ -52,7 +52,8 @@ internal fun canVerifyLateTick(gap:Long,headAge:Long,poseAge:Long,healthy:Boolea
  * reports can resume an already authorized Chest session. */
 internal class FollowRecovery(
     private val since:Long,private val owner:Long,private val headGeneration:Int,
-    private val reference:Rotation,private val anchor:CameraPose,private val headAtAnchor:Angles
+    private val reference:Rotation,private val anchor:CameraPose,private val headAtAnchor:Angles,
+    val returningHome:Boolean=false
 ) {
     enum class Decision { WAIT, RESUME, ALIGN, STOP }
     private var last:CameraPose?=null
@@ -82,9 +83,8 @@ internal class FollowRecovery(
         }
         val prev=last
         if(prev!=null && pose.time<=prev.time)return Decision.WAIT
-        if(!pose.inChestRange() || !anchor.inChestRange() ||
-            abs(wrap(pose.yaw-anchor.yaw))>26 || abs(pose.pitch-anchor.pitch)>20)
-            return done(Decision.ALIGN)
+        if(!pose.inRecoveryRange() || !anchor.inRecoveryRange() ||
+            (!returningHome && !anchor.inChestRange()))return done(Decision.ALIGN)
         val az=pose.handleYaw?:return done(Decision.ALIGN)
         val el=pose.handleUp?:return done(Decision.ALIGN)
         val az0=anchor.handleYaw?:return done(Decision.ALIGN)
@@ -96,9 +96,21 @@ internal class FollowRecovery(
         if(!pan.isFinite() || !tilt.isFinite() || abs(pan)>55 || abs(tilt)>30 ||
             abs(wrap(raw.right-headAtAnchor.right-pan))>16 ||
             abs(wrap(raw.up-headAtAnchor.up-tilt))>13)return done(Decision.ALIGN)
+        // The first joint angle after reconnect can be mid-return even
+        // with unchanged head and mount references. Wait passively until
+        // it is back in range, then start all four proofs from scratch.
+        // A native home can travel much farther than a normal reconnect.
+        // Only measured forward is admissible if the link broke during one.
+        val aligned=if(returningHome)pose.nearForward() else pose.inChestRange() &&
+            abs(wrap(pose.yaw-anchor.yaw))<=26 && abs(pose.pitch-anchor.pitch)<=20
+        if(!aligned){
+            frames=0;last=null
+            return Decision.WAIT
+        }
         if(prev!=null){
             val dt=pose.time-prev.time
             if(prev.feedbackEpoch!=pose.feedbackEpoch || dt !in 45*MS..205*MS ||
+                (returningHome && (abs(wrap(pose.yaw-prev.yaw))>1.25 || abs(pose.pitch-prev.pitch)>1.25)) ||
                 abs(wrap(pose.yaw-prev.yaw))>2+dt*1.3e-7 ||
                 abs(pose.pitch-prev.pitch)>2+dt*1.1e-7 ||
                 abs(wrap(az-prev.handleYaw!!))>3+dt*1.8e-7 ||

@@ -15,6 +15,10 @@ internal class TrackingStats(private val start:Long,private val profile:Response
     private var recovered=0
     private var beyond=false
     private var returns=0
+    private var centeredResumes=0
+    private var homeResumes=0
+    fun resumedAtCenter(){if(finished==0L)centeredResumes++}
+    fun resumedAfterHome(){if(finished==0L)homeResumes++}
     private var count=0L
     private var observations=0L
     private var totalInputAge=0L
@@ -76,6 +80,9 @@ internal class TrackingStats(private val start:Long,private val profile:Response
             val ratio=String.format(Locale.ROOT,"%.2f×",gain)
             appendLine(if(words.english)"Tilt $ratio  ·  Back in frame $returns times"
                 else "俯仰 $ratio  ·  边缘回追 $returns 次")
+            if(centeredResumes+homeResumes>0)appendLine(
+                if(words.english)"Resumed at center $centeredResumes  ·  After auto-home $homeResumes"
+                else "已居中直接续跟 $centeredResumes 次  ·  自动回中后续跟 $homeResumes 次")
         }
         if(count>0){
             appendLine(String.format(Locale.ROOT,words.averageAge,totalInputAge*1.0/count/MS))
