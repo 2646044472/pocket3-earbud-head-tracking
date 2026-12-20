@@ -151,6 +151,10 @@ internal class Gimbal(
         private set
     @Volatile var ready=false
         private set
+    // A warning and its clear packet can arrive in the same receive burst.
+    // Keep one warning sample so the session can enter neutral recovery.
+    @Volatile var lastWarningPose:CameraPose?=null
+        private set
     @Volatile var faultAt=Long.MIN_VALUE
         private set
     @Volatile var feedbackIssue:String?=null
@@ -281,6 +285,7 @@ internal class Gimbal(
                         qualified=parser.qualified
                         if(parser.issue!=null)faultAt=now
                         feedbackIssue=parser.issue
+                        if(p?.jam==true)lastWarningPose=p
                         pose=p
                         // A later valid packet, even in this burst, may not revive a lease.
                         if(!qualified)lease.release()

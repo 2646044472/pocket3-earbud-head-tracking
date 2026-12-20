@@ -83,7 +83,8 @@ internal class X3Run(wasPending:Boolean=false) {
 /** A positive status shortens settling. When the reply is absent we can
  * rebase on steady camera telemetry, never on a timer alone. */
 internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=null,
-                          private val firstPress:Long=pressed,private val retries:Int=0) {
+                          val firstPress:Long=pressed,val retries:Int=0,
+                          val edgeReturn:Boolean=false,val level:Boolean=false) {
     val fromTurn get()=turnEpoch!=null
     enum class State { WAIT, READY, REBASE, PREVIEW, FAILED }
     private var anchor:CameraPose?=null
@@ -93,10 +94,11 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
     private var priorTurnPose:CameraPose?=null
     private var retryAt:Long?=null
     private var closer=0
+    private var lastProgress:Long?=null
     fun retry(now:Long):HomeWindow?{
         if(retryAt!=now)return null
         retryAt=null
-        return HomeWindow(now,turnEpoch,firstPress,retries+1)
+        return HomeWindow(now,turnEpoch,firstPress,retries+1,edgeReturn,level)
     }
     fun poll(now:Long,ack:Long,pose:CameraPose?,healthy:Boolean,sent:Long=0L):State {
         retryAt=null
@@ -115,20 +117,29 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
                     val offset=wrap(pose.yaw)
                     val inward=wrap(prev.yaw-pose.yaw)
                     val lensMove=wrap(pose.lens!!.right-prev.lens!!.right)
+                    val pitchIn=wrap(prev.pitch-pose.pitch)
+                    val lensUp=wrap(pose.lens.up-prev.lens.up)
                     val progress=pose.time-prev.time in 42*MS..158*MS &&
                         now-pose.time<=120*MS && sent>0 && sent-pressed in 0..250*MS &&
-                        pose.time>sent && pose.inChestRange() && kotlin.math.abs(offset)>10 &&
-                        inward*offset>0 && lensMove*offset<0 &&
-                        kotlin.math.abs(inward) in .5..8.0 && kotlin.math.abs(lensMove) in .5..12.0
-                    closer=if(progress)closer+1 else 0
-                    if(closer>=2 && retries<2 && dt>=3000*MS && now-firstPress<=8500*MS)
+                        pose.time>sent && (pose.inChestRange() || edgeReturn)
+                    val panProgress=kotlin.math.abs(offset)>10 && inward*offset>0 && lensMove*offset<0 &&
+                        kotlin.math.abs(inward) in .5..12.0 && kotlin.math.abs(lensMove) in .5..16.0
+                    val tiltProgress=kotlin.math.abs(pose.pitch)>10 && pitchIn*pose.pitch>0 &&
+                        lensUp*pose.pitch>0 && kotlin.math.abs(pitchIn) in .5..12.0 &&
+                        kotlin.math.abs(lensUp) in .5..16.0
+                    closer=if(progress && (panProgress || tiltProgress))closer+1 else 0
+                    if(closer>=2)lastProgress=now
+                    val recent=lastProgress?.let{now-it in 0..650*MS}==true
+                    val away=kotlin.math.abs(offset)>10 || (level && kotlin.math.abs(pose.pitch)>10)
+                    if(progress && recent && away && retries<(if(edgeReturn)3 else 2) &&
+                        dt>=(if(edgeReturn)2100 else 3000)*MS && now-firstPress<=8500*MS)
                         retryAt=now
                 }
             }
             // An ACK or a motionless off-axis joint alone cannot authorize
             // automatic resumption. Do not adopt a new origin on timeout.
             if(sent<=0 || sent<pressed || sent-pressed>250*MS || pose.time<=sent ||
-                kotlin.math.abs(wrap(pose.yaw))>8 || !pose.inChestRange()){
+                kotlin.math.abs(wrap(pose.yaw))>8 || (level && kotlin.math.abs(pose.pitch)>10) || !pose.inChestRange()){
                 anchor=null;count=0
                 return State.WAIT
             }
@@ -146,7 +157,12 @@ internal class HomeWindow(private val pressed:Long,private val turnEpoch:Long?=n
         val prev=anchor
         // Running can keep a centered joint moving. With a native ACK,
         // accept a cluster around physical forward, never a single crossing.
-        val movingCenter=fromTurn && accepted && prev!=null &&
+        // A lost ACK needs the longer five-report proof below. Allow a
+        // narrow cluster around true center even while walking.
+        val movingCenter=fromTurn && prev!=null && (accepted ||
+            (edgeReturn && sent>=pressed && sent>0 && kotlin.math.abs(wrap(pose.yaw))<=4 &&
+                kotlin.math.abs(wrap(prev.yaw))<=4 && kotlin.math.abs(pose.pitch)<=5 &&
+                kotlin.math.abs(prev.pitch)<=5)) &&
             kotlin.math.abs(prev.pitch)<=10 && kotlin.math.abs(pose.pitch)<=10 &&
             kotlin.math.abs(pose.yaw-prev.yaw)<=8 &&
             kotlin.math.abs(pose.pitch-prev.pitch)<=8

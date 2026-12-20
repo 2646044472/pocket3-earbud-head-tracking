@@ -5,7 +5,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RandomMotionTest {
-    @Test fun runningWithRepeatedTurns(){
+    @Test fun runningWithRepeatedTurns()=simulate(false)
+    @Test fun edgeRecoveryWithRepeatedTurns()=simulate(true)
+    private fun simulate(useEdge:Boolean){
+        var edgeReturns=0
         var runs=0
         var failed=0
         var homes=0
@@ -43,6 +46,8 @@ class RandomMotionTest {
             var stick=Stick.ZERO
             var lastHome=-3000
             var home:HomeWindow?=null
+            var pending:EdgeRecovery?=null
+            var prior=p
             fun ramp(t:Int,d:Int)=(1-cos(PI*(t.toDouble()/d).coerceIn(.0,1.0)))*.5
             fun body(t:Int):Angles{
                 val u=(t-500).coerceIn(0,6000)
@@ -88,6 +93,22 @@ class RandomMotionTest {
                 tiltLag-=native(tiltLag)*.02
                 previous=b
                 if(t%100==0 && t!=drop)p=CameraPose(pan,-tilt,now,lens=Angles(wrap(170+b.right+pan),b.up+tilt))
+                val checking=pending
+                if(checking!=null){
+                    assertEquals(Stick.ZERO,stick)
+                    when(checking.poll(now,p,true,true,lastHome*MS)){
+                        EdgeRecovery.Decision.WAIT->continue
+                        EdgeRecovery.Decision.STOP->error("lost telemetry seed=$seed")
+                        EdgeRecovery.Decision.HOME->{
+                            assertTrue(mount.resume(ref,p,now))
+                            edgeReturns++
+                            lastHome=t
+                            home=HomeWindow(now,p.feedbackEpoch,edgeReturn=true,level=checking.needsLevel)
+                            pending=null
+                            continue
+                        }
+                    }
+                }
                 mount.update(ref,p,now)
                 val h=max(0,t-lag)
                 val alignedHead=if(h*MS>=p.time)head((p.time/MS).toInt()) else null
@@ -101,12 +122,22 @@ class RandomMotionTest {
                             assertTrue(f.arm(p,now,false,Response.CHEST,p.forward(),afterTurn=true))
                             mount.verifiedHome(p.time)
                             panLag=-pan;tiltLag=-tilt
+                            prior=p
                             home=null
                             continue
                         }
                         else->f.stop("home")
                     }
                 }
+                if(useEdge && attempt==null){
+                    pending=EdgeRecovery.begin(now,prior,p,"edge")
+                    if(pending!=null){
+                        assertTrue(pattern!=0)
+                        stick=Stick.ZERO
+                        continue
+                    }
+                }
+                prior=p
                 stick=f.tick(gaze,h*MS,p,now,if(panGain==2.0)2.0 else 1.32,mount.waiting,mount.returningForward,panGain)
                 if(f.checkingPan)assertEquals("neutral brake",1024,stick.yaw)
                 if(!f.active || mount.failed(now)){
@@ -125,12 +156,13 @@ class RandomMotionTest {
                 if(t>=10500 && panGain==2.0)worstDouble=max(worstDouble,max(abs(pan-dir*(if(pattern==3)40.0 else neckEnd*2)),abs(tilt-12.0)))
                 if(t>=10500)worst=max(worst,max(abs(pan-dir*(if(pattern==3)20.0 else neckEnd)*panGain),abs(tilt-(if(panGain==2.0)12.0 else 7.92))))
             }
-            if(f.active && (home!=null || f.centeringChest || f.waitingForHeading || f.checkingPan || abs(pan-dir*(if(pattern==3)20.0 else neckEnd)*panGain)>3 || abs(tilt-12.0)>3)){
+            if(f.active && (pending!=null || home!=null || f.centeringChest || f.waitingForHeading || f.checkingPan || abs(pan-dir*(if(pattern==3)20.0 else neckEnd)*panGain)>3 || abs(tilt-12.0)>3)){
                 outcomes["P$pattern final"]=(outcomes["P$pattern final"]?:0)+1
                 if(++failed<=20)println("Missed seed=$seed drop=$drop p=$pattern waiting=${f.waitingForHeading} target=${f.target} pan=$pan tilt=$tilt")
             }
         }
-        println("Outcomes=$outcomes")
+        println("Outcomes=$outcomes edgeReturns=$edgeReturns")
+        if(useEdge)assertTrue(edgeReturns>0)
         println("Continuous runs=$runs failed=$failed homes=$homes worst=$worst doubleRuns=$doubleRuns worstDouble=$worstDouble")
         assertEquals(0,failed)
         assertTrue(homes>0)
